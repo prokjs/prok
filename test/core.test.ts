@@ -196,6 +196,36 @@ test('a detected song keeps its fast rhythm, and the line turns with its melody'
   assert.ok(turns > 3 && agree / turns > 0.9, `${agree} of ${turns}`);
 });
 
+test('notes come in many lengths, hardly any a bare tap, like the original charts', () => {
+  // Beats with some gaps of two and three beats between them.
+  const times: number[] = [];
+  for (let t = 1000, i = 0; i < 200; i++) times.push((t += [500, 500, 1000, 500, 1500, 250, 250][i % 7]!));
+  const map = parseOsu(osu(times.map((t) => `0,0,${t},1,0`).join('\n')));
+  for (const chart of translate(map, 6)) {
+    const lengths = chart.notes.filter((n) => n.button === undefined).map((n) => (n.end - n.t) / 500);
+    const share = (test: (length: number) => boolean): number => lengths.filter(test).length / lengths.length;
+    assert.ok(share((x) => x === 0) < 0.05, `${chart.name} bare taps ${share((x) => x === 0)}`);
+    // Virtuoso fuses close notes into longer ones, so it has fewer short ones.
+    assert.ok(share((x) => x > 0 && x < 0.6) > 0.1, `${chart.name} short`);
+    assert.ok(share((x) => x >= 0.6 && x < 1.2) > 0.1, `${chart.name} medium`);
+    assert.ok(share((x) => x >= 1.2) > 0.1, `${chart.name} long`);
+    assert.ok(lengths.filter((x, i) => i > 0 && Math.abs(x - lengths[i - 1]!) > 0.15).length / lengths.length > 0.45, `${chart.name} same length over and over`);
+  }
+});
+
+test('the line curves while long notes are held', () => {
+  const map = parseOsu(osu(Array.from({ length: 80 }, (_, i) => `0,0,${1000 + i * 1500},1,0`).join('\n')));
+  for (const chart of translate(map, 8)) {
+    const long = chart.notes.filter((n) => n.button === undefined && n.end - n.t >= 750);
+    const bent = long.filter((n) => {
+      const start = angleAt(chart.trace, n.t);
+      for (let t = n.t; t <= n.end; t += 50) if (angleDiff(angleAt(chart.trace, t), start) >= 20) return true;
+      return false;
+    });
+    assert.ok(long.length > 5 && bent.length / long.length > 0.6, `${chart.name}: ${bent.length} of ${long.length}`);
+  }
+});
+
 test('short songs still translate', () => {
   for (const objects of ['0,0,1000,1,0', '0,0,0,1,0\n0,0,500,1,0', '0,0,1000,1,0\n0,0,9000,1,0']) {
     for (const chart of translate(parseOsu(osu(objects)), 1)) {

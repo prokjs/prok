@@ -483,12 +483,13 @@ export function analyzeAudio(samples: Float32Array): Analysis {
     const hits = picked.map((slot, i) => {
       const { t, note } = slot;
       const pitch = note?.pitch ?? 0;
-      // A held melody note becomes a long note, up to where the next one starts.
-      const room = (picked[i + 1]?.t ?? Infinity) - Math.max(90, beat / 4);
+      // A note lasts as long as its melody note sounds, up to where the next one
+      // starts. Where no melody was heard the translator chooses a length.
+      const room = (picked[i + 1]?.t ?? Infinity) - Math.max(90, beat * 0.16);
       const length = note ? Math.min(note.end, room, t + beat * 4) - t : 0;
       const quarter = beat / 4;
       const held = Math.floor(length / quarter + 0.25) * quarter;
-      return { t, end: length >= Math.max(200, beat * 0.7) ? Math.round(t + held) : t, pitch };
+      return { t, end: held >= quarter ? Math.round(t + Math.min(held, room - t)) : t, pitch };
     });
     return { version: level.version, minGap: level.minGap, hits };
   }).filter((level) => level.hits.length > 0);

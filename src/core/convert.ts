@@ -1,7 +1,7 @@
 // osu! beatmap -> Prok chart. Only hit times and hold lengths are taken from the map;
 // phases, guard buttons and the trace line are generated here.
 
-import { HOLD_MIN, SIDES, isLinePhase } from './chart.ts';
+import { HOLD_MIN, SIDES, isHold, isLinePhase } from './chart.ts';
 import type { Chart, Note, Phase, PhaseType, Side, TraceKey } from './chart.ts';
 import type { OsuMap, OsuTiming } from './osu.ts';
 
@@ -24,7 +24,7 @@ export interface Style {
   turnRate: number;
   /** Chance that a turn happens between two notes. */
   turnChance: number;
-  /** Chance that a hold bends while held. */
+  /** Chance that a long curve between notes snakes out and back. */
   curve: number;
   /** Onsets closer than this many beats fuse into one long hold (0 = never). */
   fuse: number;
@@ -33,10 +33,10 @@ export interface Style {
 }
 
 export const STYLES: readonly Style[] = [
-  { name: 'Classic', attackBars: 4, guardBars: 2, minGap: 150, guardGap: 170, sweep: 110, taps: 4, step: 30, maxTurn: 90, turnRate: 160, turnChance: 0.6, curve: 0.45, fuse: 0, speed: 185, missDamage: 0.045 },
-  { name: 'Duel', attackBars: 2, guardBars: 2, minGap: 130, guardGap: 150, sweep: 140, taps: 3, step: 30, maxTurn: 120, turnRate: 200, turnChance: 0.7, curve: 0.4, fuse: 0, speed: 205, missDamage: 0.05 },
-  { name: 'Virtuoso', attackBars: 6, guardBars: 2, minGap: 150, guardGap: 180, sweep: 100, taps: 3, step: 30, maxTurn: 90, turnRate: 140, turnChance: 0.7, curve: 0.85, fuse: 0.55, speed: 190, missDamage: 0.04 },
-  { name: 'Overdrive', attackBars: 4, guardBars: 2, minGap: 90, guardGap: 110, sweep: 180, taps: 6, step: 30, maxTurn: 150, turnRate: 300, turnChance: 0.8, curve: 0.6, fuse: 0, speed: 260, missDamage: 0.06 },
+  { name: 'Classic', attackBars: 4, guardBars: 2, minGap: 150, guardGap: 170, sweep: 110, taps: 4, step: 30, maxTurn: 90, turnRate: 160, turnChance: 0.8, curve: 0.55, fuse: 0, speed: 185, missDamage: 0.045 },
+  { name: 'Duel', attackBars: 2, guardBars: 2, minGap: 130, guardGap: 150, sweep: 140, taps: 3, step: 30, maxTurn: 120, turnRate: 200, turnChance: 0.85, curve: 0.5, fuse: 0, speed: 205, missDamage: 0.05 },
+  { name: 'Virtuoso', attackBars: 6, guardBars: 2, minGap: 150, guardGap: 180, sweep: 100, taps: 3, step: 30, maxTurn: 90, turnRate: 140, turnChance: 0.85, curve: 0.9, fuse: 0.55, speed: 190, missDamage: 0.04 },
+  { name: 'Overdrive', attackBars: 4, guardBars: 2, minGap: 90, guardGap: 110, sweep: 180, taps: 6, step: 30, maxTurn: 150, turnRate: 300, turnChance: 0.9, curve: 0.7, fuse: 0, speed: 260, missDamage: 0.06 },
 ];
 
 /** Notes this close together make a stream. */
@@ -188,12 +188,11 @@ function placeNotes(map: OsuMap, phases: readonly Phase[], bars: readonly Bar[],
       if (hit.t - (isFirstOfSide ? prev.end : prev.t) < gap) continue;
       // Trim the previous hold so there is time to let go.
       if (prev.end > hit.t - RELEASE_GAP) prev.end = Math.max(prev.t, hit.t - RELEASE_GAP);
-      if (prev.end - prev.t < HOLD_MIN) prev.end = prev.t;
     }
     prevLine = line;
 
     if (line) {
-      notes.push({ t: hit.t, end: hit.end - hit.t >= HOLD_MIN ? hit.end : hit.t });
+      notes.push({ t: hit.t, end: hit.end });
     } else {
       if (prev && hit.t - prev.t < DOUBLE_TAP && repeats < 2) repeats++;
       else {
@@ -205,14 +204,65 @@ function placeNotes(map: OsuMap, phases: readonly Phase[], bars: readonly Bar[],
       notes.push({ t: hit.t, end: hit.t, button });
     }
   }
-  return detected ? notes : breakStreams(notes, phases, style, rand);
+  // Detected rhythms are deliberate, so their runs are broken up less often.
+  const out = breakStreams(notes, phases, detected ? style.taps + 2 : style.taps, rand);
+  shapePhrases(out, phases, bars, rand);
+  return out;
+}
+
+/** Shorter than this a bar cannot be told apart from its ring. */
+const SHORTEST_BAR = 40;
+
+/**
+ * Gives every strum a length, the way the original charts do: hardly anything there
+ * is a bare tap. Notes are short stabs, medium ones, or phrases that run almost up
+ * to the next note, and neighbours tend to differ. Lengths that come from the music
+ * (sliders, held melody notes) are kept.
+ */
+function shapePhrases(notes: readonly Note[], phases: readonly Phase[], bars: readonly Bar[], rand: Rng): void {
+  let p = 0;
+  let b = 0;
+  let previous = 0;
+  for (const [i, note] of notes.entries()) {
+    if (note.button !== undefined) continue;
+    while (p + 1 < phases.length && note.t >= phases[p]!.end) p++;
+    while (b + 1 < bars.length && bars[b + 1]!.t <= note.t) b++;
+    const beat = bars[b]!.beat;
+    const next = notes[i + 1];
+    // A short bar needs no release, so only a visible break has to follow it; a hold
+    // needs time to let go.
+    let limit = next ? next.t - Math.min(Math.max(40, beat * 0.12), (next.t - note.t) / 2) : phases[p]!.end;
+    if (next && limit - note.t >= HOLD_MIN) limit = next.t - Math.max(RELEASE_GAP, beat * 0.16);
+    // Before guarding, stop early enough to change hands.
+    if (next?.button !== undefined) limit = Math.min(next.t - SWITCH_GAP, phases[p]!.end);
+    const room = Math.min(limit - note.t, beat * 4);
+
+    if (note.end > note.t) note.end = Math.max(note.t, Math.min(note.end, note.t + room));
+    else if (room >= SHORTEST_BAR) {
+      let length = room;
+      if (room > beat * 0.6) {
+        const pick = (): number => {
+          const r = rand();
+          // A stab, a short note, a beat, or all the way to the next note.
+          return Math.min(room, r < 0.1 ? beat * 0.25 : r < 0.3 ? beat * 0.5 : r < 0.55 ? beat : room);
+        };
+        length = pick();
+        if (Math.abs(length - previous) < beat * 0.15) length = pick();
+      } else if (room > beat * 0.25 && rand() < 0.25) {
+        // Now and then a clipped stab, so evenly spaced runs do not look identical.
+        length = beat * 0.15;
+      }
+      note.end = note.t + Math.round(length);
+    }
+    previous = note.end - note.t;
+  }
 }
 
 /**
- * A long run of taps is just mashing, so part of it becomes short holds that ride
- * the bending line: a few taps, a hold, a few taps.
+ * A long run of stabs is just mashing, so part of it becomes holds that ride the
+ * bending line: `taps` stabs, a hold, and so on.
  */
-function breakStreams(notes: readonly Note[], phases: readonly Phase[], style: Style, rand: Rng): Note[] {
+function breakStreams(notes: readonly Note[], phases: readonly Phase[], taps: number, rand: Rng): Note[] {
   const out: Note[] = [];
   let p = 0;
   let tapped = 0;
@@ -221,14 +271,14 @@ function breakStreams(notes: readonly Note[], phases: readonly Phase[], style: S
     while (p + 1 < phases.length && note.t >= phases[p]!.end) p++;
     const phase = phases[p]!;
     const streams = (a: Note, b: Note | undefined): boolean =>
-      b !== undefined && b.button === undefined && b.end === b.t && b.t < phase.end && b.t - a.t <= STREAM_GAP;
-    if (note.button !== undefined || note.end > note.t) {
+      b !== undefined && b.button === undefined && !isHold(b) && b.t < phase.end && b.t - a.t <= STREAM_GAP;
+    if (note.button !== undefined || isHold(note)) {
       tapped = 0;
       out.push(note);
       continue;
     }
     let last = i;
-    if (tapped >= style.taps) {
+    if (tapped >= taps) {
       const size = 3 + Math.floor(rand() * 2);
       while (last - i + 1 < size && streams(notes[last]!, notes[last + 1])) last++;
     }
@@ -248,10 +298,10 @@ function breakStreams(notes: readonly Note[], phases: readonly Phase[], style: S
 const START_ANGLES = [180, 0, 180, 0, -90, 135, 45, -135, -45];
 
 /**
- * Builds the trace line: it holds still around each press, rotates in the gaps between
- * notes and may bend during a hold, never faster than the style allows. Where the
- * melody's `pitches` are known (by note time), the line turns with the tune: one way
- * as it rises, the other as it falls.
+ * Builds the trace line: it holds still around each press and curves from one note to
+ * the next, through the long note being held, never faster than the style allows.
+ * Where the melody's `pitches` are known (by note time), the line turns with the
+ * tune: one way as it rises, the other as it falls.
  */
 export function buildTrace(
   phases: readonly Phase[],
@@ -308,14 +358,22 @@ export function buildTrace(
       let note = notes[n]!;
       const settle = note.t - 60;
       let last = n;
-      while (last + 1 < notes.length && notes[last + 1]!.t < phase.end && notes[last + 1]!.t - notes[last]!.end <= STREAM_GAP) last++;
-      const delta = follow(note, settle - freeFrom) ?? (rand() < style.turnChance ? turn(settle - freeFrom) : 0);
-      if (delta) {
-        const span = Math.max((Math.abs(delta) / style.turnRate) * 1000, Math.min(500, settle - freeFrom));
-        key(settle - span, angle);
-        angle += delta;
+      while (last + 1 < notes.length && notes[last + 1]!.t < phase.end && notes[last + 1]!.t - notes[last]!.t <= STREAM_GAP) last++;
+      // Curve in from the previous press, sweeping through whatever was being held.
+      const room = settle - freeFrom;
+      if (room > 100) {
+        key(freeFrom, angle);
+        const snake = room >= 800 && rand() < style.curve;
+        const span = snake ? room / 2 : room;
+        if (snake) {
+          // Room for an S: out one way first, then on to the target.
+          angle += turn(span);
+          key(freeFrom + span, angle);
+        }
+        angle += follow(note, span) ?? (rand() < style.turnChance ? turn(span) : 0);
         key(settle, angle);
-      }
+      } else follow(note, 0);
+      freeFrom = note.t + 60;
       if (last - n >= 3) {
         // No room to turn between these notes, so the line weaves straight through them.
         let direction = rand() < 0.5 ? -1 : 1;
@@ -332,20 +390,21 @@ export function buildTrace(
           n = next;
           note = to;
         }
-        freeFrom = note.end + 60;
+        freeFrom = note.t + 60;
         continue;
       }
-      freeFrom = note.end + 60;
+      // With no next note to curve towards, a long final note still has to move.
+      const after = notes[n + 1];
       const length = note.end - note.t;
-      // Long holds always move; shorter ones sometimes do.
-      if (length >= 400 && (length >= 1000 || rand() < style.curve)) {
-        const parts = Math.max(1, Math.floor(length / 800));
-        const each = (length - 90) / parts;
-        key(note.t + 90, angle);
+      if (length >= 500 && (!after || after.t >= phase.end)) {
+        const parts = Math.max(1, Math.round(length / 600));
+        const each = (length - 60) / parts;
+        key(freeFrom, angle);
         for (let part = 1; part <= parts; part++) {
-          angle += turn(each - 60);
-          key(note.t + 90 + each * part, angle);
+          angle += turn(each);
+          key(freeFrom + each * part, angle);
         }
+        freeFrom = note.end;
       }
     }
     // Pin the angle only where the line is about to disappear; between two line

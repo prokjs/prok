@@ -1,7 +1,7 @@
 // Draws one gameplay frame in the original's 480x272 coordinate space.
 // The background video sits behind this canvas, so frames start transparent.
 
-import { BUTTON_DIRS, angleAt, isLinePhase, phaseIndexAt } from '../core/chart.ts';
+import { BUTTON_DIRS, angleAt, isHold, isLinePhase, phaseIndexAt } from '../core/chart.ts';
 import type { PhaseType } from '../core/chart.ts';
 import { WINDOWS } from '../core/engine.ts';
 import type { Match, Rating } from '../core/engine.ts';
@@ -230,7 +230,7 @@ export class Renderer {
       const held = hold?.index === i;
       // Hit taps vanish; missed or dropped bars fade out.
       const spent = match.done[i] === 1 && !held;
-      if (spent && note.end - note.t < 100) continue;
+      if (spent && !isHold(note)) continue;
       g.globalAlpha = spent ? 0.35 : 1;
       const from = Math.max(note.t, t);
       if (note.end > note.t) {
@@ -247,7 +247,7 @@ export class Renderer {
       // A ring marks a press. A hold has one only at its start; its bar just ends.
       const p = note.t >= t ? this.pointAt(note.t) : null;
       if (p) {
-        this.sprite(ART.ring, p[0], p[1], 17);
+        this.sprite(ART.ring, p[0], p[1], 15);
       }
       g.globalAlpha = 1;
     }
