@@ -1,6 +1,6 @@
 // Chart editing operations used by the in-game editor.
 
-import { angleAt, isLinePhase, phaseIndexAt } from './chart.ts';
+import { HOLD_MIN, angleAt, isLinePhase, phaseIndexAt } from './chart.ts';
 import type { Chart, Phase, PhaseType } from './chart.ts';
 
 /** Turns everything from `from` to the next phase boundary into `type`. */
@@ -39,6 +39,21 @@ export function removeNote(chart: Chart, t: number, slack: number): boolean {
   return i >= 0;
 }
 
+/** Joins the line note at `t` onto the one before it, so one press plays both. */
+export function chainNote(chart: Chart, t: number, slack: number): boolean {
+  const i = chart.notes.findLastIndex((n) => t >= n.t - slack && t <= n.end + slack);
+  const note = chart.notes[i];
+  const prev = chart.notes[i - 1];
+  if (!note || !prev || note.button !== undefined || prev.button !== undefined) return false;
+  const next = chart.notes[i + 1];
+  // A tapped last bar still needs a length to show and hold.
+  const end = note.end > note.t ? note.end : Math.min(note.t + HOLD_MIN, next ? Math.max(note.t + 40, next.t - 90) : Infinity);
+  prev.joints = [...(prev.joints ?? []), note.t, ...(note.joints ?? [])];
+  prev.end = end;
+  chart.notes.splice(i, 1);
+  return true;
+}
+
 /** Guard notes are taps with a button; line notes have none. */
 export function normalizeNotes(chart: Chart): void {
   for (const note of chart.notes) {
@@ -46,6 +61,7 @@ export function normalizeNotes(chart: Chart): void {
     if (phase && !isLinePhase(phase.type)) {
       note.button ??= 1;
       note.end = note.t;
+      delete note.joints;
     } else delete note.button;
   }
 }

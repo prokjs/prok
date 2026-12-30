@@ -32,7 +32,8 @@ video with sound works, and it plays behind the game.
 
 Translated and detected songs get four variations per difficulty (Classic, Duel, Virtuoso, Overdrive), each with two
 sides of the same song: where Side A attacks, Side B guards. **Translate again** makes new ones and keeps your
-hand-made charts.
+hand-made charts. As in the original, some presses are chains: several bars played with one press, the line turning
+a corner at each joint.
 
 ### Why there is no "paste a YouTube link" button
 

@@ -1,6 +1,6 @@
 // One play session: background media, clock, input, frame loop, pause and results.
 
-import { isLinePhase, phaseIndexAt } from '../core/chart.ts';
+import { barCount, isLinePhase, phaseIndexAt } from '../core/chart.ts';
 import type { Chart } from '../core/chart.ts';
 import { AIM_TOLERANCE, Match } from '../core/engine.ts';
 import type { Judgement } from '../core/engine.ts';
@@ -102,6 +102,13 @@ export async function play(root: HTMLElement, options: PlayOptions): Promise<voi
   const react = (j: Judgement, button: number): void => {
     const guard = j.phase === 'guard';
     popup = { at: j.time, rating: j.rating };
+    if (j.link) {
+      // The strum carries on through a chain joint: a lighter kick than a press.
+      addFx({ at: j.time, kind: 'press', button: -1, guard });
+      player.sfx('hit');
+      if (settings.vibration) input.rumble(0.1, 0.25, 40);
+      return;
+    }
     addFx({ at: j.time, kind: j.rating === 'miss' ? 'miss' : 'hit', button: j.note.button ?? button, guard, rating: j.rating });
     if (j.rating === 'miss') {
       missAt = j.time;
@@ -137,7 +144,9 @@ export async function play(root: HTMLElement, options: PlayOptions): Promise<voi
     release(at, button, directional) {
       down[button < 0 ? 4 : button] = false;
       // Letting go of an arrow must not end a note strummed with a button.
-      if (player.playing && !settings.autoplay && !directional) match.release(clock(at), button);
+      if (!player.playing || settings.autoplay || directional) return;
+      const broken = match.release(clock(at), button);
+      if (broken) react(broken, button);
     },
     pause: () => (overlay.hidden ? pause() : void resume()),
   });
@@ -307,7 +316,8 @@ export async function play(root: HTMLElement, options: PlayOptions): Promise<voi
   const lessonResult = (step: Lesson): void => {
     const { counts } = match;
     const hits = counts.great + counts.good + counts.ok;
-    const lines = [`You hit ${hits} of ${chart.notes.length}.`, ...(match.drops ? [`${match.drops} long note(s) let go early.`] : [])];
+    const bars = chart.notes.reduce((sum, note) => sum + barCount(note), 0);
+    const lines = [`You hit ${hits} of ${bars}.`, ...(match.drops ? [`${match.drops} long note(s) let go early.`] : [])];
     const replay: [string, () => void] = ['Replay', () => void restart()];
     const quit: [string, () => void] = ['Quit tutorial', () => close()];
     const onward: [string, () => void] = [step.next ? 'Next lesson' : 'Finish', () => close(step.next)];

@@ -1,7 +1,7 @@
 // The tutorial: one short chart per idea, plus a backing track synthesized from it,
 // so it needs no audio files and the player's notes are part of the tune.
 
-import { isHold } from './chart.ts';
+import { barCount, barStarts, isHold } from './chart.ts';
 import type { Chart, Note, PhaseType, TraceKey } from './chart.ts';
 
 const BPM = 100;
@@ -14,8 +14,8 @@ export interface TutorialLesson {
   chart: Chart;
 }
 
-/** `[beat, length in beats, guard button]` */
-type NoteSpec = [number, number?, number?];
+/** `[beat, length in beats, guard button, chain joint beats]` */
+type NoteSpec = [number, number?, number?, number[]?];
 
 function lesson(
   heading: string,
@@ -36,9 +36,12 @@ function lesson(
       speed: 165,
       missDamage: 0.045,
       phases: phases.map(([type, from, to]) => ({ type, start: from * BEAT, end: to * BEAT })),
-      notes: notes.map(([beat, length = 0, button]): Note => {
+      notes: notes.map(([beat, length = 0, button, joints]): Note => {
         const t = beat * BEAT;
-        return button === undefined ? { t, end: t + length * BEAT } : { t, end: t, button };
+        if (button !== undefined) return { t, end: t, button };
+        const note: Note = { t, end: t + length * BEAT };
+        if (joints) note.joints = joints.map((joint) => joint * BEAT);
+        return note;
       }),
       trace: trace.map(([beat, angle]): TraceKey => [beat * BEAT, angle]),
     },
@@ -60,22 +63,23 @@ export const LESSONS: readonly TutorialLesson[] = [
     [[0, 180], [11, 180], [13, 270]],
   ),
   lesson(
-    '2 · CHARGE: long notes',
+    '2 · CHARGE: long notes and chains',
     [
       'A ring with a bar is a long note. Press at the ring and keep holding.',
       'Keep pointing along the line while you hold, and let go when the bar runs out.',
+      'A bar with notches is a chain: one press. Keep holding and swing the stick with each turn.',
       'The glow and sparks mean you are holding it correctly.',
     ],
     'Press at the ring, hold until the bar ends',
     [['charge', 0, 24]],
-    [[4, 2], [8, 2], [12, 3], [17, 4]],
-    [[0, 0]],
+    [[4, 2], [8, 2], [12, 3], [17, 4, undefined, [18.5, 20]]],
+    [[0, 0], [18.25, 0], [18.75, 45], [19.75, 45], [20.25, 0]],
   ),
   lesson(
     '3 · ATTACK: follow the line',
     [
       'The line turns and bends. Keep steering toward where it comes from, even during long notes.',
-      'The yellow fan shows where you are pointing. Strum outside the line and you will see AIM!',
+      'Get close and the yellow fan snaps onto the line. A red fan means you are off it: strum then and you will see AIM!',
       'In ATTACK, hits drain the rival’s bar (top right) and misses drain yours.',
     ],
     'Steer with the line, then strum',
@@ -124,7 +128,8 @@ export const LESSONS: readonly TutorialLesson[] = [
 /** Passed with most notes hit and most long notes carried to the end. */
 export function lessonPassed(chart: Chart, hits: number, drops: number): boolean {
   const holds = chart.notes.filter(isHold).length;
-  return hits >= chart.notes.length * 0.7 && drops <= holds / 3;
+  const bars = chart.notes.reduce((sum, note) => sum + barCount(note), 0);
+  return hits >= bars * 0.7 && drops <= holds / 3;
 }
 
 /** Mono backing track: drums and bass, plus a voice playing the chart's notes. */
@@ -159,12 +164,15 @@ export function synthBacking(chart: Chart, sampleRate: number): Float32Array<Arr
       add(note.t, 0.16, (s, u) => square(s * 220 * (1 + note.button! / 4)) * (1 - u) * 0.1);
       return;
     }
-    const freq = scale[(i * 2) % scale.length]!;
-    const seconds = Math.max(0.22, (note.end - note.t) / 1000);
-    add(note.t, seconds, (s, u) => {
-      const vibrato = Math.sin(s * 34) * 0.004 * Math.min(1, s * 3);
-      return (square(s * freq + vibrato) * 0.35 + Math.sin(2 * Math.PI * (s * freq + vibrato))) * Math.min(1, s * 200) * (1 - u * 0.7) * 0.13;
-    });
+    // A chain changes pitch at each joint.
+    for (const [part, start] of barStarts(note).entries()) {
+      const freq = scale[(i * 2 + part) % scale.length]!;
+      const seconds = Math.max(0.22, ((note.joints?.[part] ?? note.end) - start) / 1000);
+      add(start, seconds, (s, u) => {
+        const vibrato = Math.sin(s * 34) * 0.004 * Math.min(1, s * 3);
+        return (square(s * freq + vibrato) * 0.35 + Math.sin(2 * Math.PI * (s * freq + vibrato))) * Math.min(1, s * 200) * (1 - u * 0.7) * 0.13;
+      });
+    }
   });
   for (let i = 0; i < out.length; i++) out[i] = Math.tanh(out[i]!);
   return out;

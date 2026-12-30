@@ -207,6 +207,59 @@ function placeNotes(map: OsuMap, phases: readonly Phase[], bars: readonly Bar[],
   // Detected rhythms are deliberate, so their runs are broken up less often.
   const out = breakStreams(notes, phases, detected ? style.taps + 2 : style.taps, rand);
   shapePhrases(out, phases, bars, rand);
+  return chainPhrases(out, phases, bars, rand);
+}
+
+/** Bars of a chain closer together than this could not be told apart. */
+const SHORTEST_LINK = 75;
+
+/**
+ * The original strings bars into chains played with one press, mostly two long:
+ * about half its presses on Normal, far fewer on busy Hard charts.
+ */
+function chainPhrases(notes: readonly Note[], phases: readonly Phase[], bars: readonly Bar[], rand: Rng): Note[] {
+  const beatOf = bars[0]!.beat;
+  const gaps = notes.flatMap((n, i) => (i && n.button === undefined ? [n.t - notes[i - 1]!.t] : []));
+  const busy = gaps.filter((gap) => gap < beatOf * 0.75).length > gaps.length / 2;
+  const share = busy ? 0.25 : 0.65;
+
+  const out: Note[] = [];
+  let p = 0;
+  let b = 0;
+  for (let i = 0; i < notes.length; i++) {
+    const note = notes[i]!;
+    while (p + 1 < phases.length && note.t >= phases[p]!.end) p++;
+    while (b + 1 < bars.length && bars[b + 1]!.t <= note.t) b++;
+    if (note.button !== undefined || rand() >= share) {
+      out.push(note);
+      continue;
+    }
+    const beat = bars[b]!.beat;
+    const r = rand();
+    const size = r < 0.72 ? 2 : r < 0.86 ? 3 : r < 0.92 ? 4 : 5 + Math.floor(rand() * 4);
+    let last = i;
+    while (last - i + 1 < size) {
+      const next = notes[last + 1];
+      const gap = next ? next.t - notes[last]!.t : 0;
+      if (!next || next.button !== undefined || next.t >= phases[p]!.end) break;
+      if (gap < SHORTEST_LINK || gap > beat * 2 || next.t - note.t > beat * 8) break;
+      last++;
+    }
+    // The chain is one long note, so its final bar must leave time to let go.
+    let end = note.t;
+    for (; last > i; last--) {
+      const tail = notes[last]!;
+      const after = notes[last + 1];
+      end = after ? Math.min(tail.end, after.t - Math.max(RELEASE_GAP, Math.round(beat * 0.16))) : tail.end;
+      if (end - tail.t >= SHORTEST_BAR && end - note.t >= HOLD_MIN) break;
+    }
+    if (last === i) {
+      out.push(note);
+      continue;
+    }
+    out.push({ t: note.t, end, joints: notes.slice(i + 1, last + 1).map((n) => n.t) });
+    i = last;
+  }
   return out;
 }
 
@@ -339,6 +392,26 @@ export function buildTrace(
   let wasLine = false;
   /** Earliest time the next rotation may begin. */
   let freeFrom = 0;
+  /** A chain turns a corner where each bar joins the next. */
+  const corners = (note: Note, joints: readonly number[]): void => {
+    // Leave room under the style's limit for key times rounding to whole ms.
+    const rate = style.turnRate * 0.9;
+    let direction = rand() < 0.5 ? -1 : 1;
+    for (const [i, at] of joints.entries()) {
+      const before = i ? joints[i - 1]! : note.t;
+      const span = Math.min(at - before, (joints[i + 1] ?? note.end) - at, 400);
+      const size = Math.min(rand() < 0.75 ? 30 : 60, style.maxTurn, (rate * span) / 1000);
+      const from = pitches?.get(before);
+      const to = pitches?.get(at);
+      if (from && to && from !== to) direction = Math.sign(to - from);
+      else if (rand() < 0.4) direction = -direction;
+      const half = (size / rate) * 500;
+      key(at - half, angle);
+      angle += direction * size;
+      key(at + half, angle);
+      freeFrom = at + Math.max(60, half);
+    }
+  };
   for (const [index, phase] of phases.entries()) {
     const line = isLinePhase(phase.type);
     while (n < notes.length && notes[n]!.t < phase.start) n++;
@@ -358,7 +431,14 @@ export function buildTrace(
       let note = notes[n]!;
       const settle = note.t - 60;
       let last = n;
-      while (last + 1 < notes.length && notes[last + 1]!.t < phase.end && notes[last + 1]!.t - notes[last]!.t <= STREAM_GAP) last++;
+      while (
+        !note.joints &&
+        last + 1 < notes.length &&
+        !notes[last + 1]!.joints &&
+        notes[last + 1]!.t < phase.end &&
+        notes[last + 1]!.t - notes[last]!.t <= STREAM_GAP
+      )
+        last++;
       // Curve in from the previous press, sweeping through whatever was being held.
       const room = settle - freeFrom;
       if (room > 100) {
@@ -374,6 +454,10 @@ export function buildTrace(
         key(settle, angle);
       } else follow(note, 0);
       freeFrom = note.t + 60;
+      if (note.joints) {
+        corners(note, note.joints);
+        continue;
+      }
       if (last - n >= 3) {
         // No room to turn between these notes, so the line weaves straight through them.
         let direction = rand() < 0.5 ? -1 : 1;

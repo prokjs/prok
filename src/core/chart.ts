@@ -13,6 +13,8 @@ export interface Note {
   t: number;
   /** Release time; equal to `t` for a tap. */
   end: number;
+  /** Chains only: when each further bar of the same press begins, between `t` and `end`. */
+  joints?: number[];
   /** Guard notes only: the side the mark comes from. 0 down, 1 right, 2 left, 3 up. */
   button?: number;
 }
@@ -70,6 +72,10 @@ export const BUTTON_DIRS: readonly (readonly [number, number])[] = [
 export const HOLD_MIN = 180;
 
 export const isHold = (n: Note): boolean => n.end - n.t >= HOLD_MIN;
+
+/** When each bar of a note begins: the press, then any chain joints. */
+export const barStarts = (n: Note): number[] => [n.t, ...(n.joints ?? [])];
+export const barCount = (n: Note): number => 1 + (n.joints?.length ?? 0);
 
 export function angleDiff(a: number, b: number): number {
   const d = (((a - b) % 360) + 360) % 360;
@@ -151,6 +157,14 @@ export function validateSong(v: unknown): Song {
     for (const n of c.notes) {
       if (!isObj(n) || !isNum(n.t) || !isNum(n.end) || n.end < n.t || n.t < prev) fail('note');
       if (n.button !== undefined && ![0, 1, 2, 3].includes(n.button as number)) fail('note button');
+      if (n.joints !== undefined) {
+        if (n.button !== undefined || !Array.isArray(n.joints)) fail('note joints');
+        let at = n.t;
+        for (const joint of n.joints) {
+          if (!isNum(joint) || joint <= at || joint >= n.end) fail('note joints');
+          at = joint;
+        }
+      }
       prev = n.t;
     }
     prev = -Infinity;

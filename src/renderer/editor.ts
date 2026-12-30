@@ -3,7 +3,7 @@
 import { HOLD_MIN, PHASE_TYPES, angleAt, chartEnd, isLinePhase, phaseIndexAt, validateSong } from '../core/chart.ts';
 import type { Chart, PhaseType } from '../core/chart.ts';
 import { STYLES, buildTrace, rng } from '../core/convert.ts';
-import { addNote, bendTrace, normalizeNotes, paintPhase, removeNote } from '../core/edit.ts';
+import { addNote, bendTrace, chainNote, normalizeNotes, paintPhase, removeNote } from '../core/edit.ts';
 import type { LibraryEntry } from '../core/api.ts';
 import { SongPlayer } from './audio.ts';
 import { el } from './dom.ts';
@@ -95,6 +95,8 @@ export async function openEditor(
         g.beginPath();
         g.arc(x(note.t), 83, 8, 0, Math.PI * 2);
         g.fill();
+        g.fillStyle = '#fff';
+        for (const joint of note.joints ?? []) g.fillRect(x(joint) - 1, 71, 2, 24);
       } else {
         g.fillStyle = ['#3f8fd6', '#e8882a', '#d8283c', '#22a848'][note.button]!;
         g.fillRect(x(note.t) - 9, 116, 18, 18);
@@ -229,6 +231,7 @@ export async function openEditor(
         el('div', {}, 'Z X C V = ↓ → ← ↑ (also K L J I): place a note at the playhead. Hold the key while playing for a long note.'),
         el('div', {}, 'Delete or right-click: remove a note · 1 Intro, 2 Charge, 3 Attack, 4 Guard, 5 Harmony, 6 End: paint from here to the next phase'),
         el('div', {}, '[ and ]: bend the trace line 30° at the playhead · R: generate a new trace line · Ctrl+S: save'),
+        el('div', {}, 'T: chain the line note at the playhead onto the one before it (one press plays both)'),
       ),
     ),
   );
@@ -250,6 +253,8 @@ export async function openEditor(
       }
     } else if (e.code === 'Delete' || e.code === 'Backspace') {
       if (removeNote(chart, t, beat() / 8)) changed();
+    } else if (e.code === 'KeyT') {
+      if (chainNote(chart, t, beat() / 8)) changed();
     } else if (/^Digit[1-6]$/.test(e.code)) {
       const type = PHASE_TYPES[Number(e.code.at(-1)) - 1]!;
       chart.phases = paintPhase(chart.phases, type, clamp(snap(t)), Math.max(duration, chartEnd(chart)));

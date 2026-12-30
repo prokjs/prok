@@ -1,7 +1,7 @@
 // Draws one gameplay frame in the original's 480x272 coordinate space.
 // The background video sits behind this canvas, so frames start transparent.
 
-import { BUTTON_DIRS, angleAt, isHold, isLinePhase, phaseIndexAt } from '../core/chart.ts';
+import { BUTTON_DIRS, angleAt, angleDiff, isHold, isLinePhase, phaseIndexAt } from '../core/chart.ts';
 import type { PhaseType } from '../core/chart.ts';
 import { WINDOWS } from '../core/engine.ts';
 import type { Match, Rating } from '../core/engine.ts';
@@ -17,6 +17,8 @@ const MAX_POINTS = 200;
 const RAD = Math.PI / 180;
 
 const BUTTON_COLORS = ['#3f8fd6', '#e8882a', '#d8283c', '#22a848'];
+/** Half the width of the aim fan, radians. */
+const CONE_HALF = (32 * Math.PI) / 180;
 const RATING_TINT: Record<Rating, string> = { great: '#4dff5e', good: '#ffb02e', ok: '#35d0ff', miss: '#a9a9b8' };
 /** Guard marks close in faster than the line scrolls, leaving less time to read them. */
 const GUARD_PACE = 1.35;
@@ -242,6 +244,20 @@ export class Renderer {
         g.strokeStyle = held ? '#d8ffd0' : '#8a3a3c';
         g.lineWidth = 6;
         g.stroke();
+        // A notch across the bar where a chain turns into its next one.
+        for (const joint of note.joints ?? []) {
+          const at = joint > t ? this.pointAt(joint) : null;
+          if (!at) continue;
+          const a = angleAt(match.chart.trace, joint) * RAD;
+          const dx = -Math.sin(a) * 6.5;
+          const dy = Math.cos(a) * 6.5;
+          g.beginPath();
+          g.moveTo(at[0] - dx, at[1] - dy);
+          g.lineTo(at[0] + dx, at[1] + dy);
+          g.strokeStyle = held ? '#ffffff' : '#ffd8dc';
+          g.lineWidth = 2;
+          g.stroke();
+        }
         if (harmony(note.t)) this.drawWaves(from, note.end, t);
       }
       // A ring marks a press. A hold has one only at its start; its bar just ends.
@@ -329,24 +345,33 @@ export class Renderer {
       }
     }
     if (line && aim !== null) {
-      const a = aim * RAD;
-      const half = match.tolerance * RAD;
+      // Close enough and the pointer snaps onto the line, as in the original. Off it,
+      // it shows the raw aim so there is something to correct.
+      const track = angleAt(match.chart.trace, t);
+      const a = (onLine ? track : aim) * RAD;
+      // Snapped, the fan still fades as the stick drifts toward losing the line.
+      const drift = angleDiff(aim, track) / match.reach;
       g.beginPath();
       g.moveTo(CX, CY);
-      g.arc(CX, CY, 56, a - half, a + half);
+      g.arc(CX, CY, 64, a - CONE_HALF, a + CONE_HALF);
       g.closePath();
-      g.fillStyle = onLine ? 'rgba(200,255,80,0.38)' : 'rgba(255,215,50,0.3)';
+      g.fillStyle = onLine ? `rgba(255,228,60,${0.55 - drift * 0.25})` : 'rgba(255,70,40,0.32)';
       g.fill();
+      // One arrow hugging the dot and two beside it, all pointing the same way.
       g.fillStyle = '#fff';
-      for (const [offset, r, size] of [[0, 13, 4.5], [-55, 12, 3], [55, 12, 3]] as const) {
-        const b = a + offset * RAD;
-        const x = CX + Math.cos(b) * r;
-        const y = CY + Math.sin(b) * r;
+      g.strokeStyle = '#2a4070';
+      g.lineWidth = 1;
+      for (const [side, out, size] of [[0, 12, 5], [90, 21, 3.5], [-90, 21, 3.5]] as const) {
+        const b = a + side * RAD;
+        const x = CX + Math.cos(b) * out;
+        const y = CY + Math.sin(b) * out;
         g.beginPath();
-        g.moveTo(x + Math.cos(b) * size, y + Math.sin(b) * size);
-        g.lineTo(x + Math.cos(b + 2.4) * size, y + Math.sin(b + 2.4) * size);
-        g.lineTo(x + Math.cos(b - 2.4) * size, y + Math.sin(b - 2.4) * size);
+        g.moveTo(x + Math.cos(a) * size, y + Math.sin(a) * size);
+        g.lineTo(x + Math.cos(a + 2.4) * size, y + Math.sin(a + 2.4) * size);
+        g.lineTo(x + Math.cos(a - 2.4) * size, y + Math.sin(a - 2.4) * size);
+        g.closePath();
         g.fill();
+        g.stroke();
       }
     }
     // The dot kicks on every strum.

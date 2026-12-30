@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { angleAt, angleDiff, isHold, isLinePhase, phaseIndexAt, validateSong } from '../src/core/chart.ts';
+import { angleAt, angleDiff, barCount, barStarts, isHold, isLinePhase, phaseIndexAt, validateSong } from '../src/core/chart.ts';
 import type { Chart, Song } from '../src/core/chart.ts';
 import { STYLES, translate } from '../src/core/convert.ts';
-import { bendTrace, normalizeNotes, paintPhase } from '../src/core/edit.ts';
-import { Match, WINDOWS } from '../src/core/engine.ts';
+import { bendTrace, chainNote, normalizeNotes, paintPhase } from '../src/core/edit.ts';
+import { AIM_STICKY, AIM_TOLERANCE, Match, WINDOWS } from '../src/core/engine.ts';
 import { parseOsu } from '../src/core/osu.ts';
 import type { OsuMap } from '../src/core/osu.ts';
 import { LESSONS, lessonPassed, synthBacking } from '../src/core/tutorial.ts';
@@ -179,17 +179,19 @@ test('a detected song keeps its fast rhythm, and the line turns with its melody'
   });
   const map: OsuMap = { ...longMap(1), timing: [{ t: 1000, beatLength: 500, meter: 4 }], hits, minGap: 85 };
   const classic = translate(map, 3)[0]!;
-  assert.ok(classic.notes.length > hits.length * 0.85, `thinned to ${classic.notes.length}`);
+  const played = classic.notes.reduce((sum, n) => sum + barCount(n), 0);
+  assert.ok(played > hits.length * 0.85, `thinned to ${played}`);
 
   const pitchAt = new Map(hits.map((h) => [h.t, h.pitch]));
   let agree = 0;
   let turns = 0;
-  const line = classic.notes.filter((n) => n.button === undefined);
+  // A chain turns at its joints, so measure each bar from just after its corner.
+  const line = classic.notes.filter((n) => n.button === undefined).flatMap(barStarts);
   for (let i = 1; i < line.length; i++) {
-    const rise = pitchAt.get(line[i]!.t)! - pitchAt.get(line[i - 1]!.t)!;
-    const turn = angleAt(classic.trace, line[i]!.t) - angleAt(classic.trace, line[i - 1]!.t);
+    const rise = pitchAt.get(line[i]!)! - pitchAt.get(line[i - 1]!)!;
+    const turn = angleAt(classic.trace, line[i]! + 60) - angleAt(classic.trace, line[i - 1]! + 60);
     // Only where the melody moved after a gap long enough to turn in.
-    if (!rise || line[i]!.t - line[i - 1]!.t < 400 || !turn) continue;
+    if (!rise || line[i]! - line[i - 1]! < 400 || !turn) continue;
     turns++;
     if (Math.sign(turn) === Math.sign(rise)) agree++;
   }
@@ -202,7 +204,9 @@ test('notes come in many lengths, hardly any a bare tap, like the original chart
   for (let t = 1000, i = 0; i < 200; i++) times.push((t += [500, 500, 1000, 500, 1500, 250, 250][i % 7]!));
   const map = parseOsu(osu(times.map((t) => `0,0,${t},1,0`).join('\n')));
   for (const chart of translate(map, 6)) {
-    const lengths = chart.notes.filter((n) => n.button === undefined).map((n) => (n.end - n.t) / 500);
+    const lengths = chart.notes
+      .filter((n) => n.button === undefined)
+      .flatMap((n) => barStarts(n).map((start, i) => ((n.joints?.[i] ?? n.end) - start) / 500));
     const share = (test: (length: number) => boolean): number => lengths.filter(test).length / lengths.length;
     assert.ok(share((x) => x === 0) < 0.05, `${chart.name} bare taps ${share((x) => x === 0)}`);
     // Virtuoso fuses close notes into longer ones, so it has fewer short ones.
@@ -223,6 +227,27 @@ test('the line curves while long notes are held', () => {
       return false;
     });
     assert.ok(long.length > 5 && bent.length / long.length > 0.6, `${chart.name}: ${bent.length} of ${long.length}`);
+  }
+});
+
+test('some presses carry a chain of bars, and the line turns where they join', () => {
+  const times = Array.from({ length: 200 }, (_, i) => 1000 + i * 500);
+  const map = parseOsu(osu(times.map((t) => `0,0,${t},1,0`).join('\n')));
+  for (const chart of translate(map, 12)) {
+    const line = chart.notes.filter((n) => n.button === undefined);
+    const chains = line.filter((n) => n.joints);
+    const share = chains.length / line.length;
+    assert.ok(share > 0.3 && share < 0.65, `${chart.name} chains ${share}`);
+    let turned = 0;
+    let joints = 0;
+    for (const chain of chains) {
+      for (const joint of chain.joints!) {
+        joints++;
+        if (angleDiff(angleAt(chart.trace, joint - 150), angleAt(chart.trace, joint + 150)) >= 20) turned++;
+      }
+    }
+    assert.ok(turned / joints > 0.85, `${chart.name} turned at ${turned} of ${joints}`);
+    validateSong(songOf([chart]));
   }
 });
 
@@ -249,7 +274,7 @@ test('a perfect run of every variation wins with the enemy down', () => {
     }
     assert.equal(match.result, 'win', chart.name);
     assert.equal(match.counts.miss, 0, chart.name);
-    assert.equal(match.counts.great, chart.notes.length, chart.name);
+    assert.equal(match.counts.great, chart.notes.reduce((sum, n) => sum + barCount(n), 0), chart.name);
     assert.equal(match.enemy, 0, chart.name);
     assert.equal(match.life, 1, chart.name);
   }
@@ -301,6 +326,61 @@ test('a hold pays out for how long it was held on the line', () => {
   assert.equal(brieflyOff, full);
 });
 
+test('one press plays a whole chain, and letting go early breaks the rest of it', () => {
+  const chain = (): Match => new Match(chartWith('attack', [{ t: 1000, end: 2500, joints: [1500, 2000] }]));
+
+  const full = chain();
+  full.press(1000, 1, 0);
+  assert.deepEqual([1600, 2100, 2500].flatMap((t) => full.update(t, 0)).map((j) => [j.time, j.link]), [[1500, true], [2000, true]]);
+  assert.equal(full.release(2500, 1), null);
+  assert.deepEqual([full.counts.great, full.counts.miss, full.combo, full.drops], [3, 0, 3, 0]);
+  assert.ok(Math.abs(full.enemy) < 1e-9, `enemy ${full.enemy}`);
+
+  const early = chain();
+  early.press(1000, 1, 0);
+  early.update(1600, 0);
+  assert.equal(early.release(1700, 1)?.rating, 'miss');
+  assert.deepEqual([early.counts.great, early.counts.miss, early.combo, early.drops], [2, 1, 0, 1]);
+  assert.ok(Math.abs(early.life - 0.55) < 1e-9, 'one hit of damage however many bars are lost');
+
+  // Releasing on time between two frames still credits the bars it passed.
+  const between = chain();
+  between.press(1000, 1, 0);
+  assert.equal(between.release(2450, 1), null);
+  assert.equal(between.counts.great, 3);
+
+  const missed = chain();
+  missed.update(5000, 0);
+  assert.equal(missed.counts.miss, 3);
+  assert.ok(Math.abs(missed.life - 0.55) < 1e-9);
+});
+
+test('the aim has slack, and once on the line it takes more to come off', () => {
+  const fresh = (): Match => new Match(chartWith('attack', [{ t: 1000, end: 2000 }]));
+  assert.equal(fresh().press(1000, 0, AIM_TOLERANCE)?.rating, 'great');
+  assert.equal(fresh().press(1000, 0, AIM_TOLERANCE + 1), null);
+
+  const match = fresh();
+  match.update(900, 0);
+  assert.ok(match.onLine(1000, AIM_TOLERANCE + AIM_STICKY), 'still locked on');
+  assert.ok(!match.onLine(1000, AIM_TOLERANCE + AIM_STICKY + 1));
+  match.update(950, 180);
+  assert.ok(!match.onLine(1000, AIM_TOLERANCE + 1), 'the slack is lost with the line');
+});
+
+test('the editor chains a note onto the one before it', () => {
+  const chart = chartWith('attack', [{ t: 1000, end: 1200 }, { t: 1500, end: 1500 }, { t: 2000, end: 2400 }]);
+  assert.ok(!chainNote(chart, 1000, 50), 'nothing before the first note');
+  assert.ok(chainNote(chart, 1500, 50));
+  assert.ok(chainNote(chart, 2000, 50));
+  assert.deepEqual(chart.notes, [{ t: 1000, end: 2400, joints: [1500, 2000] }]);
+  validateSong(songOf([chart]));
+  assert.throws(() => validateSong(songOf([chartWith('attack', [{ t: 1000, end: 2000, joints: [2000] }])])), /joints/);
+  chart.phases = paintPhase(chart.phases, 'guard', 0, 60_000);
+  normalizeNotes(chart);
+  assert.equal(chart.notes[0]!.joints, undefined);
+});
+
 test('guard marks need the matching button', () => {
   const match = new Match(chartWith('guard', [{ t: 1000, end: 1000, button: 2 }, { t: 2000, end: 2000, button: 3 }]));
   assert.equal(match.press(1000, 2, null, true)?.rating, 'great');
@@ -336,9 +416,10 @@ test('every tutorial lesson is valid and can be passed with a perfect run', () =
       const { aim } = match.autoplay(t);
       match.update(t, aim);
     }
-    assert.equal(match.counts.great, chart.notes.length, heading);
+    const bars = chart.notes.reduce((sum, n) => sum + barCount(n), 0);
+    assert.equal(match.counts.great, bars, heading);
     assert.equal(match.drops, 0, heading);
-    assert.ok(lessonPassed(chart, chart.notes.length, match.drops), heading);
+    assert.ok(lessonPassed(chart, bars, match.drops), heading);
     for (const note of chart.notes) {
       // The line must be standing still when a press is due.
       if (note.button === undefined) assert.ok(angleDiff(angleAt(chart.trace, note.t - 50), angleAt(chart.trace, note.t)) < 6, `${heading} ${note.t}`);
