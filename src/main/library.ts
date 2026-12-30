@@ -9,6 +9,7 @@ import { unzip, zip } from 'fflate';
 import type { Unzipped, Zippable } from 'fflate';
 import ffmpegPath from 'ffmpeg-static';
 import { ANALYSIS_RATE, analyzeAudio } from '../core/analyze.ts';
+import type { Analysis } from '../core/analyze.ts';
 import { isSafeName, validateSong } from '../core/chart.ts';
 import type { Chart, Song } from '../core/chart.ts';
 import { translate } from '../core/convert.ts';
@@ -210,8 +211,30 @@ export class Library {
     return { id: first, warning };
   }
 
+  /** Charts detected beats, keeping them as beatmaps beside the song. */
+  private async chartBeats(song: Song, analysis: Analysis): Promise<Chart[]> {
+    const dir = this.dir(song.id);
+    const timing = [{ t: analysis.offset, beatLength: 60000 / analysis.bpm, meter: 4 }];
+    const charts: Chart[] = [];
+    for (const name of await readdir(dir)) if (SOURCE.test(name)) await rm(join(dir, name));
+    for (const [i, level] of analysis.levels.entries()) {
+      const source = toOsu({ title: song.title, artist: song.artist, creator: song.creator, ...level, timing });
+      await writeFile(join(dir, `source-${i}.osu`), source);
+      charts.push(...variations(parseOsu(source)));
+    }
+    return charts;
+  }
+
   async retranslate(id: string): Promise<void> {
     const song = await this.load(id);
+    if (song.source === 'audio') {
+      // Listen again, so improvements to beat detection reach songs already added.
+      const analysis = analyzeAudio(await decodeAudio(join(this.dir(id), song.audio)));
+      song.bpm = analysis.bpm;
+      song.offset = analysis.offset;
+      song.charts = [...(await this.chartBeats(song, analysis)), ...song.charts.filter((c) => c.origin === 'editor')];
+      return this.save(song);
+    }
     const names = (await readdir(this.dir(id))).filter((n) => SOURCE.test(n)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
     if (names.length === 0) throw new Error('This song has no beatmap to translate. Import the .osz again.');
     const charts = [];
@@ -261,17 +284,7 @@ export class Library {
       offset: analysis?.offset ?? info.offset,
       charts: kept,
     };
-    if (analysis) {
-      // Stored as beatmaps so "Translate again" works the same as for osu! songs.
-      const timing = [{ t: analysis.offset, beatLength: 60000 / analysis.bpm, meter: 4 }];
-      const charts: Chart[] = [];
-      for (const [i, level] of analysis.levels.entries()) {
-        const source = toOsu({ title: info.title, artist: info.artist, creator: info.creator, ...level, timing });
-        await writeFile(join(dir, `source-${i}.osu`), source);
-        charts.push(...variations(parseOsu(source)));
-      }
-      song.charts = [...charts, ...kept];
-    }
+    if (analysis) song.charts = [...(await this.chartBeats(song, analysis)), ...kept];
     if (fromVideo) {
       const { ok } = await runFfmpeg(['-i', info.audio, '-vn', ...ALIGN_TO_VIDEO, '-c:a', 'libvorbis', '-q:a', '6', join(dir, song.audio)]);
       if (!ok) throw new Error('Could not read any sound from that file');

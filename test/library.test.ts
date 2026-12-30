@@ -60,7 +60,7 @@ test('an audio file alone becomes a playable song that can be re-translated', as
   const { id } = await library.importMedia(audio);
   const song = await library.load(id);
   assert.equal(`${song.artist}/${song.title}/${song.source}/${song.bpm}`, 'Band/Clicks/audio/120');
-  assert.deepEqual([...new Set(song.charts.map((c) => c.difficulty))], ['Easy', 'Normal', 'Hard']);
+  assert.deepEqual([...new Set(song.charts.map((c) => c.difficulty))], ['Easy', 'Normal', 'Hard', 'Insane']);
   assert.ok(song.charts.every((c) => c.notes.length > 5));
   await library.retranslate(id);
   assert.equal((await library.load(id)).charts.length, song.charts.length);

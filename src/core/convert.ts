@@ -156,6 +156,10 @@ export function planPhases(bars: readonly Bar[], first: number, last: number, st
 
 /** Hit list -> playable notes: chords merged, spacing enforced, holds trimmed. */
 function placeNotes(map: OsuMap, phases: readonly Phase[], bars: readonly Bar[], style: Style, rand: Rng): Note[] {
+  // Detected songs already have chosen spacing and long notes: thin and fuse them far less.
+  const detected = map.minGap !== undefined;
+  const lineGap = detected ? Math.min(style.minGap, map.minGap!) : style.minGap;
+  const guardGap = detected ? Math.min(style.guardGap, Math.max(100, map.minGap! * 1.4)) : style.guardGap;
   const notes: Note[] = [];
   let p = 0;
   let b = 0;
@@ -173,14 +177,14 @@ function placeNotes(map: OsuMap, phases: readonly Phase[], bars: readonly Bar[],
     const sustained = type === 'harmony' || type === 'end';
     const prev = notes.at(-1);
     const isFirstOfSide = prev !== undefined && line !== prevLine;
-    const fuse = !line ? 0 : sustained ? 1.05 : style.fuse;
+    const fuse = !line ? 0 : detected ? style.fuse * 0.5 : sustained ? 1.05 : style.fuse;
 
     if (prev && !isFirstOfSide && fuse > 0 && hit.t - prev.end <= beat * fuse && hit.end - prev.t <= beat * 8) {
       prev.end = Math.max(prev.end, hit.end);
       continue;
     }
     if (prev) {
-      const gap = isFirstOfSide ? SWITCH_GAP : line ? style.minGap : style.guardGap;
+      const gap = isFirstOfSide ? SWITCH_GAP : line ? lineGap : guardGap;
       if (hit.t - (isFirstOfSide ? prev.end : prev.t) < gap) continue;
       // Trim the previous hold so there is time to let go.
       if (prev.end > hit.t - RELEASE_GAP) prev.end = Math.max(prev.t, hit.t - RELEASE_GAP);
@@ -201,7 +205,7 @@ function placeNotes(map: OsuMap, phases: readonly Phase[], bars: readonly Bar[],
       notes.push({ t: hit.t, end: hit.t, button });
     }
   }
-  return breakStreams(notes, phases, style, rand);
+  return detected ? notes : breakStreams(notes, phases, style, rand);
 }
 
 /**
@@ -245,9 +249,17 @@ const START_ANGLES = [180, 0, 180, 0, -90, 135, 45, -135, -45];
 
 /**
  * Builds the trace line: it holds still around each press, rotates in the gaps between
- * notes and may bend during a hold, never faster than the style allows.
+ * notes and may bend during a hold, never faster than the style allows. Where the
+ * melody's `pitches` are known (by note time), the line turns with the tune: one way
+ * as it rises, the other as it falls.
  */
-export function buildTrace(phases: readonly Phase[], notes: readonly Note[], style: Style, rand: Rng): TraceKey[] {
+export function buildTrace(
+  phases: readonly Phase[],
+  notes: readonly Note[],
+  style: Style,
+  rand: Rng,
+  pitches?: ReadonlyMap<number, number>,
+): TraceKey[] {
   const keys: TraceKey[] = [];
   let angle = START_ANGLES[Math.floor(rand() * START_ANGLES.length)]!;
   const key = (t: number, a: number): void => {
@@ -260,6 +272,17 @@ export function buildTrace(phases: readonly Phase[], notes: readonly Note[], sty
     // Small turns are far more common than big ones.
     const steps = 1 + Math.floor(rand() ** 2 * limit);
     return (rand() < 0.5 ? -1 : 1) * steps * style.step;
+  };
+  let heard: number | undefined;
+  /** The turn the tune asks for on reaching this note; undefined when there is no tune. */
+  const follow = (note: Note, ms: number): number | undefined => {
+    const pitch = pitches?.get(note.t);
+    if (!pitch) return undefined;
+    const rise = heard === undefined ? 0 : pitch - heard;
+    heard = pitch;
+    const limit = Math.floor(Math.min(style.maxTurn, (style.turnRate * ms) / 1000) / style.step);
+    if (rise === 0 || limit < 1) return 0;
+    return Math.sign(rise) * Math.min(limit, 3, 1 + Math.floor(Math.abs(rise) / 4)) * style.step;
   };
 
   let n = 0;
@@ -286,14 +309,12 @@ export function buildTrace(phases: readonly Phase[], notes: readonly Note[], sty
       const settle = note.t - 60;
       let last = n;
       while (last + 1 < notes.length && notes[last + 1]!.t < phase.end && notes[last + 1]!.t - notes[last]!.end <= STREAM_GAP) last++;
-      if (rand() < style.turnChance) {
-        const delta = turn(settle - freeFrom);
-        if (delta) {
-          const span = Math.max((Math.abs(delta) / style.turnRate) * 1000, Math.min(500, settle - freeFrom));
-          key(settle - span, angle);
-          angle += delta;
-          key(settle, angle);
-        }
+      const delta = follow(note, settle - freeFrom) ?? (rand() < style.turnChance ? turn(settle - freeFrom) : 0);
+      if (delta) {
+        const span = Math.max((Math.abs(delta) / style.turnRate) * 1000, Math.min(500, settle - freeFrom));
+        key(settle - span, angle);
+        angle += delta;
+        key(settle, angle);
       }
       if (last - n >= 3) {
         // No room to turn between these notes, so the line weaves straight through them.
@@ -302,6 +323,9 @@ export function buildTrace(phases: readonly Phase[], notes: readonly Note[], sty
         while (n < last) {
           const next = Math.min(last, n + 2 + Math.floor(rand() * 3));
           const to = notes[next]!;
+          const from = pitches?.get(note.t);
+          const reached = pitches?.get(to.t);
+          if (from && reached && from !== reached) direction = Math.sign(reached - from);
           angle += direction * Math.min(90, (style.sweep * (to.t - note.t)) / 1000);
           key(to.t, angle);
           if (rand() < 0.6) direction = -direction;
@@ -344,7 +368,8 @@ export function translateStyle(map: OsuMap, style: Style, seed: number, side: Si
   const plan = planPhases(bars, first, last, style);
   const phases = side === 'A' ? plan : opposite(plan);
   const notes = placeNotes(map, phases, bars, style, rand);
-  const trace = buildTrace(phases, notes, style, rand);
+  const pitches = new Map(map.hits.flatMap((h) => (h.pitch ? [[h.t, h.pitch] as const] : [])));
+  const trace = buildTrace(phases, notes, style, rand, pitches);
   return { name: style.name, side, origin: 'osu', seed, speed: style.speed, missDamage: style.missDamage, phases, notes, trace };
 }
 

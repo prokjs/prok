@@ -170,6 +170,32 @@ test('the trace line can be followed: little movement inside a timing window, ne
   }
 });
 
+test('a detected song keeps its fast rhythm, and the line turns with its melody', () => {
+  // Sixteenth notes in bursts, rising for two bars then falling for two.
+  const hits = Array.from({ length: 96 }, (_, i) => {
+    const t = 1000 + Math.floor(i / 4) * 1000 + (i % 4) * 125;
+    const step = Math.floor(i / 4) % 8;
+    return { t, end: t, pitch: 60 + 2 * (step < 4 ? step : 8 - step) };
+  });
+  const map: OsuMap = { ...longMap(1), timing: [{ t: 1000, beatLength: 500, meter: 4 }], hits, minGap: 85 };
+  const classic = translate(map, 3)[0]!;
+  assert.ok(classic.notes.length > hits.length * 0.85, `thinned to ${classic.notes.length}`);
+
+  const pitchAt = new Map(hits.map((h) => [h.t, h.pitch]));
+  let agree = 0;
+  let turns = 0;
+  const line = classic.notes.filter((n) => n.button === undefined);
+  for (let i = 1; i < line.length; i++) {
+    const rise = pitchAt.get(line[i]!.t)! - pitchAt.get(line[i - 1]!.t)!;
+    const turn = angleAt(classic.trace, line[i]!.t) - angleAt(classic.trace, line[i - 1]!.t);
+    // Only where the melody moved after a gap long enough to turn in.
+    if (!rise || line[i]!.t - line[i - 1]!.t < 400 || !turn) continue;
+    turns++;
+    if (Math.sign(turn) === Math.sign(rise)) agree++;
+  }
+  assert.ok(turns > 3 && agree / turns > 0.9, `${agree} of ${turns}`);
+});
+
 test('short songs still translate', () => {
   for (const objects of ['0,0,1000,1,0', '0,0,0,1,0\n0,0,500,1,0', '0,0,1000,1,0\n0,0,9000,1,0']) {
     for (const chart of translate(parseOsu(osu(objects)), 1)) {
