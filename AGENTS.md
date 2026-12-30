@@ -7,6 +7,9 @@ The owner wants each change on GitHub. After a change passes `npm run check` and
 1. Commit it (in omp, with the eval `commit` namespace).
 2. `git push prok HEAD:main`
 
+If a change makes the same song and seed produce different charts (beat detection or translation), bump
+`CHART_VERSION` in `src/core/convert.ts`, so shared seeds are refused instead of quietly building something else.
+
 Never push a failing state. The work happens on the local branch `prokjs/gitaroo`; the public branch is `main` of
 `https://github.com/prokjs/prok`.
 

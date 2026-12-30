@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { angleAt, angleDiff, barCount, barStarts, isHold, isLinePhase, phaseIndexAt, validateSong } from '../src/core/chart.ts';
 import type { Chart, Song } from '../src/core/chart.ts';
-import { STYLES, translate } from '../src/core/convert.ts';
+import { CHART_VERSION, STYLES, parseSeedCode, seedCode, translate } from '../src/core/convert.ts';
 import { bendTrace, chainNote, normalizeNotes, paintPhase } from '../src/core/edit.ts';
 import { AIM_STICKY, AIM_TOLERANCE, Match, WINDOWS } from '../src/core/engine.ts';
 import { parseOsu } from '../src/core/osu.ts';
@@ -249,6 +249,23 @@ test('some presses carry a chain of bars, and the line turns where they join', (
     assert.ok(turned / joints > 0.85, `${chart.name} turned at ${turned} of ${joints}`);
     validateSong(songOf([chart]));
   }
+});
+
+test('the seed on any chart rebuilds that exact chart', () => {
+  // The last seed wraps past 32 bits in the later variations.
+  for (const seed of [0, 123456, 0xffffffff]) {
+    const charts = translate(longMap(24), seed);
+    for (const [i, chart] of charts.entries()) {
+      assert.equal(seedCode(chart), `P${CHART_VERSION}-${seed}`, chart.name);
+      assert.deepEqual(translate(longMap(24), parseSeedCode(seedCode(chart)!))[i], chart);
+    }
+  }
+  const [chart] = translate(longMap(8), 5);
+  assert.equal(seedCode({ ...chart!, origin: 'editor' }), undefined);
+  assert.equal(seedCode({ ...chart!, generator: undefined }), undefined);
+  assert.equal(parseSeedCode(` p${CHART_VERSION}-77 `), 77);
+  for (const bad of ['', '77', 'P1-', `P${CHART_VERSION}-4294967296`, `P${CHART_VERSION}--1`]) assert.throws(() => parseSeedCode(bad), /not a seed/, bad);
+  assert.throws(() => parseSeedCode(`P${CHART_VERSION + 1}-77`), /different version/);
 });
 
 test('short songs still translate', () => {

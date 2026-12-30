@@ -39,6 +39,11 @@ export const STYLES: readonly Style[] = [
   { name: 'Overdrive', attackBars: 4, guardBars: 2, minGap: 90, guardGap: 110, sweep: 180, taps: 6, step: 30, maxTurn: 150, turnRate: 300, turnChance: 0.9, curve: 0.7, fuse: 0, speed: 260, missDamage: 0.06 },
 ];
 
+/** Bump whenever the same song and seed would chart differently: beat detection or translation. */
+export const CHART_VERSION = 1;
+/** Spaces the four variations' seeds apart. */
+const SEED_STEP = 0x9e3779b1;
+
 /** Notes this close together make a stream. */
 const STREAM_GAP = 260;
 /** Guard marks closer than this may repeat their direction once. */
@@ -513,10 +518,29 @@ export function translateStyle(map: OsuMap, style: Style, seed: number, side: Si
   const notes = placeNotes(map, phases, bars, style, rand);
   const pitches = new Map(map.hits.flatMap((h) => (h.pitch ? [[h.t, h.pitch] as const] : [])));
   const trace = buildTrace(phases, notes, style, rand, pitches);
-  return { name: style.name, side, origin: 'osu', seed, speed: style.speed, missDamage: style.missDamage, phases, notes, trace };
+  return { name: style.name, side, origin: 'osu', generator: CHART_VERSION, seed, speed: style.speed, missDamage: style.missDamage, phases, notes, trace };
 }
 
 /** The four variations produced by one translation, each with both sides of the duel. */
 export function translate(map: OsuMap, seed: number): Chart[] {
-  return STYLES.flatMap((style, i) => SIDES.map((side) => translateStyle(map, style, (seed + i * 0x9e3779b1) >>> 0, side)));
+  return STYLES.flatMap((style, i) => SIDES.map((side) => translateStyle(map, style, (seed + i * SEED_STEP) >>> 0, side)));
+}
+
+/**
+ * What a player types to get these exact charts again from the same song. Hand-made
+ * charts have none, and neither do ones made by another version.
+ */
+export function seedCode(chart: Chart): string | undefined {
+  const i = STYLES.findIndex((style) => style.name === chart.name);
+  if (chart.origin !== 'osu' || chart.generator !== CHART_VERSION || i < 0) return undefined;
+  return `P${CHART_VERSION}-${(chart.seed - i * SEED_STEP) >>> 0}`;
+}
+
+/** The translation seed in a code from `seedCode`. */
+export function parseSeedCode(code: string): number {
+  const match = /^\s*P(\d+)-(\d{1,10})\s*$/i.exec(code);
+  const seed = Number(match?.[2]);
+  if (!match || seed > 0xffffffff) throw new Error('That is not a seed. One looks like P1-123456.');
+  if (Number(match[1]) !== CHART_VERSION) throw new Error('That seed is from a different version of Prok');
+  return seed;
 }

@@ -1,6 +1,7 @@
 // Menus: song select, import, new song and settings.
 
 import { SIDES, isHold } from '../core/chart.ts';
+import { CHART_VERSION, parseSeedCode } from '../core/convert.ts';
 import type { Chart, Side } from '../core/chart.ts';
 import { AUDIO_TYPES, VIDEO_TYPES, isVideoFile } from '../core/api.ts';
 import type { Imported, LibraryEntry, NewSong } from '../core/api.ts';
@@ -172,6 +173,37 @@ function offerTutorial(): void {
   );
 }
 
+/** Rebuilds a song's charts from a seed another player sent. */
+function seedDialog(songId: string): void {
+  const input = el('input', { type: 'text', placeholder: `P${CHART_VERSION}-123456`, oninput: () => input.setCustomValidity('') });
+  const dialog = modal(
+    el('form', {
+      onsubmit: (event: SubmitEvent) => {
+        event.preventDefault();
+        try {
+          parseSeedCode(input.value);
+        } catch (error) {
+          input.setCustomValidity((error as Error).message);
+          input.reportValidity();
+          return;
+        }
+        dialog.close();
+        void guard(async () => {
+          await window.prok.retranslate(songId, input.value);
+          await showSelect();
+          toast('Charts made from that seed');
+        });
+      },
+    },
+      el('h2', {}, 'Play a seed'),
+      el('p', {}, 'Paste the seed from a results screen, then play the same difficulty, variation and side.'),
+      el('p', { class: 'hint' }, 'You need the same song file as the player who sent it. Hand-made charts are kept.'),
+      el('div', { class: 'bar' }, input, el('button', { type: 'submit' }, 'Use seed'),
+        el('button', { type: 'button', class: 'quiet', onclick: () => dialog.close() }, 'Cancel')),
+    ),
+  );
+}
+
 function chartSummary(chart: Chart): string {
   let guards = 0;
   let holds = 0;
@@ -234,6 +266,9 @@ function songPanel(entry: LibraryEntry): HTMLElement {
               toast('New variations for every difficulty');
             }),
           }, 'Translate again')
+        : null,
+      song.source === 'osu!' || song.source === 'audio'
+        ? el('button', { class: 'quiet', onclick: () => seedDialog(song.id) }, 'Enter seed')
         : null,
       el('button', { class: 'quiet', onclick: () => void guard(() => edit(entry, song.charts.length)) }, 'New chart'),
       el('button', {

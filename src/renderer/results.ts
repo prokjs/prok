@@ -1,6 +1,7 @@
 // The ranking screen after a song, laid out like osu!'s.
 
 import type { Chart } from '../core/chart.ts';
+import { seedCode } from '../core/convert.ts';
 import type { Match } from '../core/engine.ts';
 import { el } from './dom.ts';
 
@@ -15,6 +16,18 @@ export interface ResultInfo {
   lostIn?: string;
   retry(): void;
   back(): void;
+}
+
+/** The code that gets another player these exact charts. */
+function seedBox(chart: Chart): HTMLElement | null {
+  const seed = seedCode(chart);
+  // Hand-made charts have nothing to show; older translations need a new one.
+  if (!seed) return chart.origin === 'osu' ? el('p', {}, 'No seed yet: press Translate again on this song.') : null;
+  const copy = el('button', {
+    class: 'quiet',
+    onclick: () => void navigator.clipboard.writeText(seed).then(() => (copy.textContent = 'Copied')),
+  }, 'Copy');
+  return el('div', { class: 'results-seed' }, el('span', {}, 'Seed'), el('strong', {}, seed), copy);
 }
 
 /** The parts of the ranking screen, top to bottom. */
@@ -35,9 +48,8 @@ export function resultScreen(info: ResultInfo): HTMLElement[] {
     el(
       'header',
       { class: 'results-head' },
-      el('h2', {}, `${info.title} [${version}]`),
-      el('p', {}, info.artist),
-      el('p', {}, `Played by ${info.player}`),
+      el('div', {}, el('h2', {}, `${info.title} [${version}]`), el('p', {}, info.artist), el('p', {}, `Played by ${info.player}`)),
+      seedBox(chart),
     ),
     el(
       'div',

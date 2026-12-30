@@ -136,7 +136,10 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 /* Ranking screen */
 .play:has(.results:not([hidden])) canvas { visibility: hidden; }
 .overlay.results { justify-content: flex-start; align-items: stretch; gap: 0; background: rgba(8, 8, 18, 0.86); overflow: auto; }
-.results-head { padding: 14px 28px; background: rgba(0, 0, 0, 0.65); border-bottom: 3px solid #ff66aa; }
+.results-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; padding: 14px 28px; background: rgba(0, 0, 0, 0.65); border-bottom: 3px solid #ff66aa; }
+.results-seed { display: flex; align-items: center; gap: 12px; }
+.results-seed strong { font: 700 22px 'Segoe UI', sans-serif; user-select: text; }
+.overlay .results-seed button { min-width: 0; }
 .overlay .results-head h2 { font-size: 26px; font-style: normal; color: #fff; }
 .overlay .results-head p { max-width: none; text-align: left; opacity: 0.75; }
 .results-body { flex: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 24px 72px; padding: 16px 28px; }

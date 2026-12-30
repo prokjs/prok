@@ -33,6 +33,8 @@ export interface Chart {
   /** Which part of a translated duel this is; hand-made charts have none. */
   side?: Side;
   origin: 'osu' | 'editor';
+  /** Which version of the translator made it; its seed only means something to that one. */
+  generator?: number;
   seed: number;
   /** Trace line / guard mark travel speed in logical (480x272) pixels per second. */
   speed: number;
@@ -144,6 +146,7 @@ export function validateSong(v: unknown): Song {
   for (const c of v.charts) {
     if (!isObj(c) || typeof c.name !== 'string' || !isNum(c.speed) || c.speed <= 0 || !isNum(c.missDamage)) fail('chart');
     if (!isNum(c.seed) || (c.origin !== 'osu' && c.origin !== 'editor')) fail('chart');
+    if (c.generator !== undefined && !isNum(c.generator)) fail('chart generator');
     if (c.difficulty !== undefined && typeof c.difficulty !== 'string') fail('chart difficulty');
     if (c.side !== undefined && !SIDES.includes(c.side as Side)) fail('chart side');
     if (!Array.isArray(c.phases) || !Array.isArray(c.notes) || !Array.isArray(c.trace)) fail('chart arrays');

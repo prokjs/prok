@@ -35,6 +35,10 @@ sides of the same song: where Side A attacks, Side B guards. **Translate again**
 hand-made charts. As in the original, some presses are chains: several bars played with one press, the line turning
 a corner at each joint.
 
+**Seeds:** the results screen shows a seed such as `P1-482913077`. Someone with the same song file and the same version
+of Prok presses **Enter seed** on that song, pastes it, and plays the same difficulty, variation and side to get your
+exact chart. Hand-made charts have no seed; send those with **Share…**.
+
 ### Why there is no "paste a YouTube link" button
 
 I had one and removed it for copyright reasons. Downloading from YouTube goes against YouTube's Terms of Service, and

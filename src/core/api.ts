@@ -41,7 +41,8 @@ export interface Api {
   importMedia(path: string): Promise<Imported>;
   importPackage(path: string): Promise<Imported>;
   createSong(info: NewSong): Promise<Imported>;
-  retranslate(id: string): Promise<void>;
+  /** New charts for every difficulty; with a seed code, the ones that code stands for. */
+  retranslate(id: string, seed?: string): Promise<void>;
   saveSong(song: Song): Promise<void>;
   exportSong(id: string): Promise<boolean>;
   deleteSong(id: string): Promise<void>;

@@ -8,6 +8,7 @@ import { strToU8, zipSync } from 'fflate';
 import ffmpeg from 'ffmpeg-static';
 import { ANALYSIS_RATE } from '../src/core/analyze.ts';
 import { Library } from '../src/main/library.ts';
+import { seedCode } from '../src/core/convert.ts';
 import { clickTrack } from './signals.ts';
 
 const osu = (version: string, count: number): Uint8Array =>
@@ -42,6 +43,14 @@ test('importing a beatmap set translates every difficulty, and keeps doing so', 
   await library.retranslate(id);
   assert.deepEqual(await names(library, id), expected);
 
+  // Someone with the same beatmap set types the seed and gets the same charts.
+  const code = seedCode((await library.load(id)).charts.at(-1)!)!;
+  const rival = new Library(join(root, 'rival'));
+  await rival.importOsz(osz);
+  await rival.retranslate(id, code);
+  assert.deepEqual((await rival.load(id)).charts, (await library.load(id)).charts);
+  await assert.rejects(rival.retranslate(id, 'nonsense'), /not a seed/);
+
   const shared = join(root, 'song.gwsong');
   await library.exportPackage(id, shared);
   const friend = new Library(join(root, 'friend'));
@@ -63,7 +72,10 @@ test('an audio file alone becomes a playable song that can be re-translated', as
   assert.deepEqual([...new Set(song.charts.map((c) => c.difficulty))], ['Easy', 'Normal', 'Hard', 'Insane']);
   assert.ok(song.charts.every((c) => c.notes.length > 5));
   await library.retranslate(id);
-  assert.equal((await library.load(id)).charts.length, song.charts.length);
+  const again = await library.load(id);
+  assert.equal(again.charts.length, song.charts.length);
+  await library.retranslate(id, seedCode(song.charts[0]!));
+  assert.deepEqual((await library.load(id)).charts, song.charts, 'the first seed brings the first charts back');
 
   await assert.rejects(library.importMedia(join(root, 'missing.mp3')), /Could not read/);
   assert.equal((await library.list()).length, 1);
