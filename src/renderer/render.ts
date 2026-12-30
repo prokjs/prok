@@ -244,20 +244,6 @@ export class Renderer {
         g.strokeStyle = held ? '#d8ffd0' : '#8a3a3c';
         g.lineWidth = 6;
         g.stroke();
-        // A notch across the bar where a chain turns into its next one.
-        for (const joint of note.joints ?? []) {
-          const at = joint > t ? this.pointAt(joint) : null;
-          if (!at) continue;
-          const a = angleAt(match.chart.trace, joint) * RAD;
-          const dx = -Math.sin(a) * 6.5;
-          const dy = Math.cos(a) * 6.5;
-          g.beginPath();
-          g.moveTo(at[0] - dx, at[1] - dy);
-          g.lineTo(at[0] + dx, at[1] + dy);
-          g.strokeStyle = held ? '#ffffff' : '#ffd8dc';
-          g.lineWidth = 2;
-          g.stroke();
-        }
         if (harmony(note.t)) this.drawWaves(from, note.end, t);
       }
       // A ring marks a press. A hold has one only at its start; its bar just ends.

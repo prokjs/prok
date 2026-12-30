@@ -101,14 +101,13 @@ export async function play(root: HTMLElement, options: PlayOptions): Promise<voi
 
   const react = (j: Judgement, button: number): void => {
     const guard = j.phase === 'guard';
-    popup = { at: j.time, rating: j.rating };
     if (j.link) {
-      // The strum carries on through a chain joint: a lighter kick than a press.
-      addFx({ at: j.time, kind: 'press', button: -1, guard });
+      // A chain joint is heard and felt, not drawn: the bar stays one clean stroke.
       player.sfx('hit');
       if (settings.vibration) input.rumble(0.1, 0.25, 40);
       return;
     }
+    popup = { at: j.time, rating: j.rating };
     addFx({ at: j.time, kind: j.rating === 'miss' ? 'miss' : 'hit', button: j.note.button ?? button, guard, rating: j.rating });
     if (j.rating === 'miss') {
       missAt = j.time;

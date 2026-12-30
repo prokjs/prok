@@ -67,7 +67,7 @@ export const LESSONS: readonly TutorialLesson[] = [
     [
       'A ring with a bar is a long note. Press at the ring and keep holding.',
       'Keep pointing along the line while you hold, and let go when the bar runs out.',
-      'A bar with notches is a chain: one press. Keep holding and swing the stick with each turn.',
+      'A long bar that turns corners is a chain: one press. Keep holding and swing the stick with each turn.',
       'The glow and sparks mean you are holding it correctly.',
     ],
     'Press at the ring, hold until the bar ends',
