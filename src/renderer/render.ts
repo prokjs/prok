@@ -22,9 +22,10 @@ const CONE_HALF = (32 * Math.PI) / 180;
 const RATING_TINT: Record<Rating, string> = { great: '#4dff5e', good: '#ffb02e', ok: '#35d0ff', miss: '#a9a9b8' };
 /** Guard marks close in faster than the line scrolls, leaving less time to read them. */
 const GUARD_PACE = 1.35;
-/** Portrait reactions, ms. */
-const HURT_FOR = 700;
-const HYPE_FOR = 450;
+/** How long a gauge reacts to taking a hit, ms. */
+const HURT_FOR = 500;
+const HYPE_FOR = 250;
+const GAUGE_WIDTH = 156;
 
 function picture(name: string): HTMLImageElement {
   const image = new Image();
@@ -32,27 +33,12 @@ function picture(name: string): HTMLImageElement {
   return image;
 }
 
-const moods = (who: string) => ({
-  normal: picture(`portrait_${who}`),
-  hype: picture(`portrait_${who}_hype`),
-  hurt: picture(`portrait_${who}_hurt`),
-});
-
 const ART = {
-  player: moods('player'),
-  rival: moods('rival'),
-  mascot: picture('mascot'),
   buttons: ['down', 'right', 'left', 'up'].map((way) => picture(`guard_${way}`)),
   point: picture('attack_point'),
   ring: picture('note_ring'),
   hit: picture('hit_burst'),
   miss: picture('miss_burst'),
-  ratings: {
-    great: picture('rating_great'),
-    good: picture('rating_good'),
-    ok: picture('rating_ok'),
-    miss: picture('rating_miss'),
-  },
 };
 const PHASE_STYLE: Record<PhaseType, [string, string]> = {
   intro: ['INTRO', '#ffd23a'],
@@ -486,7 +472,7 @@ export class Renderer {
 
   private text(label: string, x: number, y: number, size: number, fill: string, align: CanvasTextAlign = 'left'): void {
     const g = this.g;
-    g.font = `italic bold ${size}px ${FONT}`;
+    g.font = `bold ${size}px ${FONT}`;
     g.textAlign = align;
     g.textBaseline = 'middle';
     g.lineJoin = 'round';
@@ -502,72 +488,49 @@ export class Renderer {
     if (age < 0 || age > 450) return;
     const g = this.g;
     // Stamps in slightly large, then settles.
-    const width = 74 * (1 + Math.max(0, 1 - age / 90) * 0.5);
-    const height = (width * 112) / 320;
+    const size = 16 * (1 + Math.max(0, 1 - age / 90) * 0.4);
     g.globalAlpha = Math.min(1, (450 - age) / 150);
-    g.drawImage(ART.ratings[popup.rating], CX - width / 2, CY - 34 - height / 2, width, height);
+    this.text(popup.rating.toUpperCase(), CX, CY - 34, size, RATING_TINT[popup.rating], 'center');
     g.globalAlpha = 1;
   }
 
-  private gauge(x: number, value: number, fill: string): void {
+  private pill(x: number, y: number, width: number, height: number, fill: string): void {
     const g = this.g;
-    g.fillStyle = '#c9d2da';
-    g.fillRect(x - 4, 4, 140, 11);
-    g.fillStyle = '#1c2633';
-    g.fillRect(x - 1, 6, 134, 7);
-    g.fillStyle = fill;
-    g.fillRect(x, 7, 132 * value, 5);
-    const marker = x + 132 * value;
     g.beginPath();
-    g.moveTo(marker - 4, 1);
-    g.lineTo(marker + 4, 1);
-    g.lineTo(marker, 9);
-    g.fillStyle = '#ff9a20';
+    g.roundRect(x, y, width, height, height / 2);
+    g.fillStyle = fill;
     g.fill();
   }
 
-  private portrait(x: number, image: HTMLImageElement, shake: number): void {
-    const g = this.g;
-    g.drawImage(image, x + shake, 19, 32, 32);
-    g.strokeStyle = '#ffe2a0';
-    g.lineWidth = 1.5;
-    g.strokeRect(x + shake, 19, 32, 32);
+  private gauge(x: number, value: number, fill: string): void {
+    this.pill(x, 8, GAUGE_WIDTH, 7, 'rgba(255,255,255,0.18)');
+    if (value > 0) this.pill(x, 8, GAUGE_WIDTH * value, 7, fill);
   }
 
   private drawHud(scene: Scene, current: PhaseType): void {
     const g = this.g;
     const { match } = scene;
-    this.gauge(22, match.life, match.life < 0.2 ? '#ff5a4a' : '#6dff7a');
-    this.gauge(326, match.enemy, current === 'harmony' ? '#ff6ac8' : '#6dff7a');
-    // Both faces react: a miss stings you and delights the rival, and the reverse.
+    // The bar that just took a hit flashes and shakes.
     const { t } = scene;
     const stung = t >= scene.missAt && t - scene.missAt < HURT_FOR;
     const landed = !stung && t >= scene.damageAt && t - scene.damageAt < HYPE_FOR;
-    const player = stung || match.life < 0.15 ? ART.player.hurt : landed ? ART.player.hype : ART.player.normal;
-    const rival = landed || match.enemy <= 0 ? ART.rival.hurt : stung ? ART.rival.hype : ART.rival.normal;
     const shake = Math.sin(t / 22) * 1.5;
-    this.portrait(14, player, stung ? shake : 0);
-    this.portrait(434, rival, landed ? shake : 0);
-    this.text(scene.playerName, 51, 35, 14, '#46e6ff');
-    this.text(scene.rivalName, 428, 35, 12, '#ff5a9a', 'right');
+    const left = 8;
+    const right = VIEW_W - 8 - GAUGE_WIDTH;
+    this.gauge(left + (stung ? shake : 0), match.life, stung || match.life < 0.2 ? '#ff5a6a' : '#ffffff');
+    this.gauge(right + (landed ? shake : 0), match.enemy, landed ? '#ffffff' : current === 'harmony' ? '#ff66aa' : '#66ccff');
+    this.text(scene.playerName, left, 24, 10, '#fff');
+    this.text(scene.rivalName, VIEW_W - 8, 24, 10, '#fff', 'right');
 
-    g.font = 'bold 15px "Consolas", monospace';
-    g.textAlign = 'left';
-    g.fillStyle = '#3fa0ff';
-    const score = String(match.score).padStart(8, '0');
-    g.strokeStyle = '#000';
-    g.lineWidth = 3;
-    g.strokeText(score, 8, VIEW_H - 10);
-    g.fillText(score, 8, VIEW_H - 10);
-    if (match.combo > 1) this.text(`${match.combo} COMBO`, 8, VIEW_H - 26, 10, '#fff');
-
-    // Phase badge with the mascot sitting on it.
     const [label, color] = PHASE_STYLE[current];
-    g.beginPath();
-    g.ellipse(437, 242, 36, 19, -0.15, 0, Math.PI * 2);
-    g.fillStyle = '#35c8ee';
-    g.fill();
-    g.drawImage(ART.mascot, 416, 216, 51, 34);
-    this.text(label, 438, 253, 15, color, 'center');
+    this.pill(CX - 36, 5, 72, 14, 'rgba(0,0,0,0.55)');
+    g.strokeStyle = color;
+    g.lineWidth = 1;
+    g.stroke();
+    this.text(label, CX, 12.5, 9, color, 'center');
+
+    if (match.combo > 1) this.text(`${match.combo}x`, left, VIEW_H - 16, 22, '#fff');
+    this.text(String(match.score).padStart(8, '0'), VIEW_W - 8, VIEW_H - 24, 17, '#fff', 'right');
+    this.text(`${(match.accuracy * 100).toFixed(2)}%`, VIEW_W - 8, VIEW_H - 9, 10, '#ffffff', 'right');
   }
 }

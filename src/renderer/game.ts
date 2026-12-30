@@ -55,8 +55,7 @@ export async function play(root: HTMLElement, options: PlayOptions): Promise<voi
   const { chart, settings, lesson } = options;
 
   const video = options.video ? el('video', { class: 'backdrop', src: options.video.src, muted: true, preload: 'auto' }) : null;
-  const backdrop = options.image ?? (options.video ? undefined : 'assets/stage_bg.png');
-  const image = backdrop ? el('img', { class: 'backdrop', src: backdrop, alt: '' }) : null;
+  const image = options.image ? el('img', { class: 'backdrop', src: options.image, alt: '' }) : null;
   const canvas = el('canvas', {});
   const fpsLabel = el('div', { class: 'fps' });
   const hint = lesson ? el('div', { class: 'lesson-hint' }, lesson.hint) : null;
