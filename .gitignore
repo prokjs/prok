@@ -1,0 +1,18 @@
+node_modules/
+dist/
+
+# This repository is public: keep songs, videos, beatmaps and game images out of it.
+*.iso
+*.cso
+*.osz
+*.prok
+*.mp3
+*.ogg
+*.wav
+*.flac
+*.m4a
+*.mp4
+*.webm
+*.avi
+*.mkv
+*.mov

@@ -1,0 +1,35 @@
+{
+  "name": "prok",
+  "productName": "Prok",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "electron": "^45.8.3",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4",
+    "ffmpeg-static": "^5.3.0"
+  },
+  "license": "MIT",
+  "author": "prokjs",
+  "description": "Fan-made rhythm duel game with player-supplied songs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/prokjs/prok.git"
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "ffmpeg-static": true
+  }
+}
