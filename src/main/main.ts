@@ -11,6 +11,8 @@ import type { Song } from '../core/chart.ts';
 app.commandLine.appendSwitch('disable-frame-rate-limit');
 app.commandLine.appendSwitch('disable-gpu-vsync');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// Windows groups taskbar buttons by this id; without its own, the game shows Electron's icon.
+app.setAppUserModelId('Prok');
 
 const FILTERS: Record<string, FileFilter[]> = {
   import: [{ name: 'Beatmaps, songs, music and videos', extensions: ['osz', 'prok', ...AUDIO_TYPES, ...VIDEO_TYPES] }],
@@ -28,6 +30,7 @@ app.whenReady().then(() => {
     useContentSize: true,
     backgroundColor: '#000000',
     title: 'Prok',
+    icon: join(__dirname, 'assets', 'icon.ico'),
     webPreferences: { preload: join(__dirname, 'preload.cjs'), backgroundThrottling: false },
   });
   // The window only ever shows the game.

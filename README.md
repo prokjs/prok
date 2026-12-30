@@ -68,6 +68,7 @@ You clear a song by reaching the end with life left.
   `.prok` file contains the song and video inside it, so do not pass on material you have no right to distribute.
 - **osu!** is a trademark of ppy Pty Ltd. Prok is not affiliated with it. It only reads beatmap files you provide.
 - **Art** in `assets/` was generated with an AI image model; the prompts are in [`assets/README.md`](assets/README.md).
+  The app icon is the exception: plain shapes and lettering.
 - **Rights holders:** if you believe something here infringes your rights, open an issue on this repository and it will
   be looked at and removed where appropriate.
 - **No warranty.** The code is under the [MIT License](LICENSE).
