@@ -1,6 +1,7 @@
 // One play session: background media, clock, input, frame loop, pause and results.
 
 import { barCount, isLinePhase, phaseIndexAt } from '../core/chart.ts';
+import { resultScreen } from './results.ts';
 import type { Chart } from '../core/chart.ts';
 import { AIM_TOLERANCE, Match } from '../core/engine.ts';
 import type { Judgement } from '../core/engine.ts';
@@ -281,9 +282,9 @@ export async function play(root: HTMLElement, options: PlayOptions): Promise<voi
     then();
   };
 
-  const menu = (title: string, lines: string[], actions: [string, () => void][], art?: 'win' | 'lose'): void => {
+  const menu = (title: string, lines: string[], actions: [string, () => void][]): void => {
+    overlay.className = 'overlay';
     overlay.replaceChildren(
-      ...(art ? [el('img', { class: 'result-art', src: `assets/${art}.png`, alt: '' })] : []),
       el('h2', {}, title),
       ...lines.map((line) => el('p', {}, line)),
       ...actions.map(([label, onclick]) => el('button', { onclick }, label)),
@@ -320,8 +321,8 @@ export async function play(root: HTMLElement, options: PlayOptions): Promise<voi
     const replay: [string, () => void] = ['Replay', () => void restart()];
     const quit: [string, () => void] = ['Quit tutorial', () => close()];
     const onward: [string, () => void] = [step.next ? 'Next lesson' : 'Finish', () => close(step.next)];
-    if (step.passed(match)) menu('NICE!', lines, [onward, replay, quit], 'win');
-    else menu('LET’S TRY THAT AGAIN', lines, [replay, [step.next ? 'Skip' : 'Finish anyway', onward[1]], quit], 'lose');
+    if (step.passed(match)) menu('NICE!', lines, [onward, replay, quit]);
+    else menu('LET’S TRY THAT AGAIN', lines, [replay, [step.next ? 'Skip' : 'Finish anyway', onward[1]], quit]);
   };
 
   const finish = (): void => {
@@ -329,24 +330,23 @@ export async function play(root: HTMLElement, options: PlayOptions): Promise<voi
     player.pause();
     video?.pause();
     if (lesson) return lessonResult(lesson);
-    const { counts } = match;
     const phase = chart.phases[phaseIndexAt(chart.phases, clock(performance.now()))]?.type;
-    const lines = [
-      `Score ${match.score}   Rank ${match.result === 'lose' ? '—' : match.grade}`,
-      `Great ${counts.great}  Good ${counts.good}  OK ${counts.ok}  Miss ${counts.miss}`,
-      `Accuracy ${(match.accuracy * 100).toFixed(1)}%   Max combo ${match.maxCombo}`,
-    ];
-    if (match.result === 'lose' && phase && isLinePhase(phase)) lines.push(`Lost during ${phase.toUpperCase()}`);
-    if (settings.autoplay) lines.push('Autoplay');
-    menu(
-      match.result === 'win' ? 'YOU WIN!' : 'YOU LOSE',
-      lines,
-      [
-        ['Retry', () => void restart()],
-        ['Back', () => close()],
-      ],
-      match.result === 'win' ? 'win' : 'lose',
+    overlay.className = 'overlay results';
+    overlay.replaceChildren(
+      ...resultScreen({
+        title: options.title,
+        artist: options.rival,
+        chart,
+        player: settings.playerName,
+        match,
+        autoplay: settings.autoplay,
+        lostIn: match.result === 'lose' && phase && isLinePhase(phase) ? phase : undefined,
+        retry: () => void restart(),
+        back: () => close(),
+      }),
     );
+    overlay.hidden = false;
+    overlay.querySelector<HTMLButtonElement>('.retry')?.focus();
   };
 
   addEventListener('blur', pause);
