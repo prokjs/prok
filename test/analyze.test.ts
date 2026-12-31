@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ANALYSIS_RATE, analyzeAudio } from '../src/core/analyze.ts';
 import { isHold } from '../src/core/chart.ts';
-import { parseOsu, toOsu } from '../src/core/osu.ts';
+import { findSections } from '../src/core/structure.ts';
+import type { Bar } from '../src/core/structure.ts';
 import { busyTrack, clickTrack, tuneTrack } from './signals.ts';
 
 /** Distance from `t` to the nearest point of a grid. */
@@ -72,14 +73,53 @@ test('silence has no beats', () => {
   assert.throws(() => analyzeAudio(new Float32Array(10 * ANALYSIS_RATE)), /No beats/);
 });
 
-test('detected maps survive being written as .osu', () => {
-  const map = {
-    title: 'T', artist: 'A', creator: 'C', version: 'Hard', minGap: 85,
-    timing: [{ t: 120, beatLength: 500, meter: 4 }],
-    hits: [{ t: 620, end: 620, pitch: 62 }, { t: 1120, end: 1620, pitch: 0 }],
-  };
-  const parsed = parseOsu(toOsu(map));
-  assert.deepEqual(parsed.hits, map.hits);
-  assert.deepEqual(parsed.timing, map.timing);
-  assert.equal(parsed.minGap, 85);
+test('a recording that speeds up and slows down is followed beat by beat', () => {
+  // Kicks whose spacing drifts between 128 and 152 BPM, as a live take does.
+  const times = [0.5];
+  while (times.at(-1)! < 39) times.push(times.at(-1)! + 60 / (140 + 12 * Math.sin(times.length / 9)));
+  const samples = new Float32Array(40 * ANALYSIS_RATE);
+  for (const at of times) {
+    const from = Math.round(at * ANALYSIS_RATE);
+    for (let i = 0; i < 0.12 * ANALYSIS_RATE; i++) samples[from + i] = Math.sin((2 * Math.PI * 90 * i) / ANALYSIS_RATE) * (1 - i / (0.12 * ANALYSIS_RATE)) ** 2;
+  }
+  const { levels, timing } = analyzeAudio(samples);
+  const normal = levels[1]!.hits;
+  const near = normal.filter((h) => times.some((t) => Math.abs(h.t - t * 1000) < 40));
+  assert.ok(normal.length > 40 && near.length > normal.length * 0.95, `${near.length} of ${normal.length} on a kick`);
+  assert.ok(timing.length > 10, 'one tempo point per bar');
+});
+
+test('line notes follow the lead and guard marks the drums', () => {
+  // A tune on the off-beats over kicks on the beats.
+  const samples = new Float32Array(30 * ANALYSIS_RATE);
+  for (let n = 0; n < 58; n++) {
+    const from = Math.round((0.5 + n * 0.5) * ANALYSIS_RATE);
+    for (let i = 0; i < 0.12 * ANALYSIS_RATE; i++) samples[from + i] = Math.sin((2 * Math.PI * 90 * i) / ANALYSIS_RATE) * 0.6 * (1 - i / (0.12 * ANALYSIS_RATE)) ** 2;
+  }
+  for (let n = 0; n < 56; n++) {
+    const from = Math.round((0.75 + n * 0.5) * ANALYSIS_RATE);
+    const hz = 440 * 2 ** (((n % 5) * 2) / 12);
+    for (let i = 0; i < 0.2 * ANALYSIS_RATE; i++) samples[from + i] = samples[from + i]! + Math.sin((2 * Math.PI * hz * i) / ANALYSIS_RATE) * 0.4 * Math.min(1, i / 100);
+  }
+  const normal = analyzeAudio(samples).levels[1]!;
+  const share = (hits: { t: number }[], from: number): number => hits.filter((h) => offGrid(h.t, from, 500) < 40).length / hits.length;
+  assert.ok(share(normal.hits, 750) > 0.8, `lead ${share(normal.hits, 750)}`);
+  assert.ok(share(normal.guard, 500) > 0.8, `drums ${share(normal.guard, 500)}`);
+});
+
+test('parts of a song that come back are named for it', () => {
+  // Quiet opening, then verse / chorus twice over, and a quiet close.
+  const part = (pitch: number, loud: number, count: number): Omit<Bar, 't'>[] =>
+    Array.from({ length: count }, () => ({
+      chroma: Array.from({ length: 48 }, (_, i) => (i % 12 === pitch ? 1 : 0.02)),
+      bands: Array.from({ length: 8 }, (_, i) => loud * (8 - i) + pitch),
+      loud,
+    }));
+  const verse = part(2, 0.3, 8);
+  const chorus = part(7, 0.9, 8);
+  const bars = [...part(0, 0.1, 4), ...verse, ...chorus, ...verse, ...chorus, ...part(11, 0.12, 4)].map((bar, i) => ({ ...bar, t: i * 2000 }));
+  assert.deepEqual(
+    findSections(bars).map((s) => [s.t / 2000, s.kind]),
+    [[0, 'intro'], [4, 'verse'], [12, 'chorus'], [20, 'verse'], [28, 'chorus'], [36, 'outro']],
+  );
 });

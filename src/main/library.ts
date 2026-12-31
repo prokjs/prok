@@ -8,12 +8,12 @@ import { pathToFileURL } from 'node:url';
 import { unzip, zip } from 'fflate';
 import type { Unzipped, Zippable } from 'fflate';
 import ffmpegPath from 'ffmpeg-static';
-import { ANALYSIS_RATE, analyzeAudio } from '../core/analyze.ts';
+import { ANALYSIS_RATE, analyzeAudio, songSections } from '../core/analyze.ts';
 import type { Analysis } from '../core/analyze.ts';
 import { isSafeName, validateSong } from '../core/chart.ts';
 import type { Chart, Song } from '../core/chart.ts';
-import { parseSeedCode, translate } from '../core/convert.ts';
-import { parseOsu, toOsu } from '../core/osu.ts';
+import { barLines, parseSeedCode, translate } from '../core/convert.ts';
+import { parseOsu } from '../core/osu.ts';
 import type { OsuMap } from '../core/osu.ts';
 import { isVideoFile } from '../core/api.ts';
 import type { Imported, LibraryEntry, NewSong } from '../core/api.ts';
@@ -90,6 +90,22 @@ function decodeAudio(path: string): Promise<Float32Array> {
     resolve(new Float32Array(new Uint8Array(out.subarray(0, out.length - (out.length % 4))).buffer));
   });
   return promise;
+}
+
+/**
+ * The beatmaps with the sections heard in their audio, so that turns change where
+ * the song does. Left as they are when the audio cannot be read.
+ */
+async function withSections(maps: OsuMap[], audio: string): Promise<OsuMap[]> {
+  try {
+    const samples = await decodeAudio(audio);
+    const end = (samples.length / ANALYSIS_RATE) * 1000;
+    const sections = songSections(samples, barLines(maps.at(-1)!.timing, 0, end).map((bar) => bar.t));
+    return maps.map((map) => ({ ...map, sections }));
+  } catch (error) {
+    console.warn(`No sections for ${audio}:`, error);
+    return maps;
+  }
 }
 
 /** The charts of one difficulty. All of a song's difficulties share one seed. */
@@ -178,6 +194,9 @@ export class Library {
       );
       const beat = map.timing[0]!;
       const seed = newSeed();
+      const song_audio = assetName('audio', map.audio);
+      await writeFile(join(dir, song_audio), audio);
+      const sectioned = await withSections(difficulties.map((d) => d.map), join(dir, song_audio));
       const song: Song = {
         format: 1,
         id,
@@ -185,13 +204,12 @@ export class Library {
         artist: map.artist,
         creator: map.creator,
         source: 'osu!',
-        audio: assetName('audio', map.audio),
+        audio: song_audio,
         videoOffset: videoMap?.videoOffset ?? 0,
         bpm: Math.round((60000 / beat.beatLength) * 1000) / 1000,
         offset: Math.round(beat.t),
-        charts: [...difficulties.flatMap((d) => variations(d.map, seed)), ...kept],
+        charts: [...sectioned.flatMap((m) => variations(m, seed)), ...kept],
       };
-      await writeFile(join(dir, song.audio), audio);
       for (const name of await readdir(dir)) if (SOURCE.test(name)) await rm(join(dir, name));
       for (const [i, d] of difficulties.entries()) await writeFile(join(dir, `source-${i}.osu`), d.source);
 
@@ -214,18 +232,13 @@ export class Library {
     return { id: first, warning };
   }
 
-  /** Charts detected beats, keeping them as beatmaps beside the song. */
-  private async chartBeats(song: Song, analysis: Analysis, seed: number): Promise<Chart[]> {
-    const dir = this.dir(song.id);
-    const timing = [{ t: analysis.offset, beatLength: 60000 / analysis.bpm, meter: 4 }];
-    const charts: Chart[] = [];
-    for (const name of await readdir(dir)) if (SOURCE.test(name)) await rm(join(dir, name));
-    for (const [i, level] of analysis.levels.entries()) {
-      const source = toOsu({ title: song.title, artist: song.artist, creator: song.creator, ...level, timing });
-      await writeFile(join(dir, `source-${i}.osu`), source);
-      charts.push(...variations(parseOsu(source), seed));
-    }
-    return charts;
+  /** Charts for every level of detected beats. */
+  private chartBeats(song: Song, analysis: Analysis, seed: number): Chart[] {
+    const { timing, sections } = analysis;
+    const { title, artist, creator, audio } = song;
+    return analysis.levels.flatMap((level) =>
+      variations({ title, artist, creator, audio, videoOffset: 0, od: 5, timing, sections, ...level }, seed),
+    );
   }
 
   /** New charts for every difficulty; with a `code`, the ones another player got. */
@@ -237,13 +250,13 @@ export class Library {
       const analysis = analyzeAudio(await decodeAudio(join(this.dir(id), song.audio)));
       song.bpm = analysis.bpm;
       song.offset = analysis.offset;
-      song.charts = [...(await this.chartBeats(song, analysis, seed)), ...song.charts.filter((c) => c.origin === 'editor')];
+      song.charts = [...this.chartBeats(song, analysis, seed), ...song.charts.filter((c) => c.origin === 'editor')];
       return this.save(song);
     }
     const names = (await readdir(this.dir(id))).filter((n) => SOURCE.test(n)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
     if (names.length === 0) throw new Error('This song has no beatmap to translate. Import the .osz again.');
-    const charts = [];
-    for (const name of names) charts.push(...variations(parseOsu(await readFile(join(this.dir(id), name), 'utf8')), seed));
+    const maps = await Promise.all(names.map(async (name) => parseOsu(await readFile(join(this.dir(id), name), 'utf8'))));
+    const charts = (await withSections(maps, join(this.dir(id), song.audio))).flatMap((map) => variations(map, seed));
     song.charts = [...charts, ...song.charts.filter((c) => c.origin === 'editor')];
     await this.save(song);
   }
@@ -289,7 +302,7 @@ export class Library {
       offset: analysis?.offset ?? info.offset,
       charts: kept,
     };
-    if (analysis) song.charts = [...(await this.chartBeats(song, analysis, newSeed())), ...kept];
+    if (analysis) song.charts = [...this.chartBeats(song, analysis, newSeed()), ...kept];
     if (fromVideo) {
       const { ok } = await runFfmpeg(['-i', info.audio, '-vn', ...ALIGN_TO_VIDEO, '-c:a', 'libvorbis', '-q:a', '6', join(dir, song.audio)]);
       if (!ok) throw new Error('Could not read any sound from that file');

@@ -4,6 +4,7 @@
 import { HOLD_MIN, SIDES, isHold, isLinePhase } from './chart.ts';
 import type { Chart, Note, Phase, PhaseType, Side, TraceKey } from './chart.ts';
 import type { OsuMap, OsuTiming } from './osu.ts';
+import type { Section, SectionKind } from './structure.ts';
 
 export interface Style {
   name: string;
@@ -40,7 +41,7 @@ export const STYLES: readonly Style[] = [
 ];
 
 /** Bump whenever the same song and seed would chart differently: beat detection or translation. */
-export const CHART_VERSION = 1;
+export const CHART_VERSION = 2;
 /** Spaces the four variations' seeds apart. */
 const SEED_STEP = 0x9e3779b1;
 
@@ -97,7 +98,7 @@ interface Bar {
 }
 
 /** Bar lines from the bar before `from` to the first one past `to`. */
-function barLines(timing: readonly OsuTiming[], from: number, to: number): Bar[] {
+export function barLines(timing: readonly OsuTiming[], from: number, to: number): Bar[] {
   const bars: Bar[] = [];
   const first = timing[0]!;
   const firstLen = first.beatLength * first.meter;
@@ -116,13 +117,37 @@ function barLines(timing: readonly OsuTiming[], from: number, to: number): Bar[]
   return bars;
 }
 
-/** Splits the song into Charge → Attack/Guard turns → Harmony → End on bar lines. */
-export function planPhases(bars: readonly Bar[], first: number, last: number, style: Style): Phase[] {
+/** The bars the song is played over: `lo` up to `hi`. */
+function playedBars(bars: readonly Bar[], first: number, last: number): { lo: number; hi: number; n: number } {
   let lo = 0;
   while (lo + 1 < bars.length && bars[lo + 1]!.t <= first) lo++;
   let hi = lo;
   while (hi + 1 < bars.length && bars[hi]!.t <= last) hi++;
-  const n = Math.max(1, hi - lo);
+  return { lo, hi, n: Math.max(1, hi - lo) };
+}
+
+/** Lays stretches of bars end to end as phases, joining neighbours of one kind. */
+function layPhases(bars: readonly Bar[], lo: number, hi: number, last: number, pieces: readonly [PhaseType, number][]): Phase[] {
+  const at = (bar: number): number => bars[Math.min(bar, bars.length - 1)]!.t;
+  const phases: Phase[] = [];
+  let bar = lo;
+  for (const [type, count] of pieces) {
+    if (count <= 0) continue;
+    const start = at(bar);
+    bar += count;
+    const end = bar >= hi ? Math.max(at(hi), last + 1) : at(bar);
+    const previous = phases.at(-1);
+    if (previous?.type === type) previous.end = end;
+    else phases.push({ type, start, end });
+  }
+  const start = phases[0]!.start;
+  if (start > 0) phases.unshift({ type: 'intro', start: 0, end: start });
+  return phases;
+}
+
+/** Splits the song into Charge → Attack/Guard turns → Harmony → End on bar lines. */
+export function planPhases(bars: readonly Bar[], first: number, last: number, style: Style): Phase[] {
+  const { lo, hi, n } = playedBars(bars, first, last);
 
   let charge = 0;
   let harmony = 0;
@@ -132,31 +157,127 @@ export function planPhases(bars: readonly Bar[], first: number, last: number, st
     harmony = Math.max(1, Math.round(n * 0.12));
     end = Math.max(1, Math.round(n * 0.1));
   }
-  const phases: Phase[] = [];
-  const at = (bar: number): number => bars[Math.min(bar, bars.length - 1)]!.t;
-  let bar = lo;
-  const push = (type: PhaseType, count: number): void => {
-    if (count <= 0) return;
-    const start = at(bar);
-    bar += count;
-    phases.push({ type, start, end: bar >= hi ? Math.max(at(hi), last + 1) : at(bar) });
-  };
-
-  push('charge', charge);
+  const pieces: [PhaseType, number][] = [['charge', charge]];
   let battle = n - charge - harmony - end;
   for (let guard = false; battle > 0; guard = !guard) {
     const size = guard ? style.guardBars : style.attackBars;
     // Never leave a one-bar stub at the end of the battle.
     const take = battle - size <= 1 ? battle : size;
-    push(guard ? 'guard' : 'attack', take);
+    pieces.push([guard ? 'guard' : 'attack', take]);
     battle -= take;
   }
-  push('harmony', harmony);
-  push('end', end);
+  pieces.push(['harmony', harmony], ['end', end]);
+  return layPhases(bars, lo, hi, last, pieces);
+}
 
-  const start = phases[0]!.start;
-  if (start > 0) phases.unshift({ type: 'intro', start: 0, end: start });
-  return phases;
+/** The most bars one side keeps the turn for. */
+const LONGEST_TURN = 16;
+
+/** Whether the part that a phase would be played from is heard between two times. */
+type Heard = (guard: boolean, from: number, to: number) => boolean;
+
+/**
+ * Turns change where the song does. It opens on Charge, you attack on the chorus and
+ * guard into it, verses trade turns, and a late bridge or the closing bars are
+ * Harmony before the End.
+ */
+function sectionPhases(
+  bars: readonly Bar[],
+  sections: readonly Section[],
+  first: number,
+  last: number,
+  style: Style,
+  heard: Heard,
+): Phase[] {
+  const { lo, hi, n } = playedBars(bars, first, last);
+  // Section starts, moved to the nearest bar line that is played.
+  const cuts = new Map<number, SectionKind>([[lo, 'intro']]);
+  for (const section of sections) {
+    let bar = lo;
+    while (bar + 1 < hi && Math.abs(bars[bar + 1]!.t - section.t) <= Math.abs(bars[bar]!.t - section.t)) bar++;
+    cuts.set(bar, section.kind);
+  }
+  const starts = [...cuts.keys()].sort((a, b) => a - b);
+  if (n < 8 || starts.length < 3) return planPhases(bars, first, last, style);
+  const parts = starts.map((from, i) => ({ from, to: starts[i + 1] ?? hi, kind: cuts.get(from)! }));
+
+  // Charge is the opening section or sections, but never much of the song.
+  let chargeTo = lo;
+  for (const part of parts) {
+    if (chargeTo - lo >= Math.max(2, Math.min(4, Math.round(n * 0.12)))) break;
+    chargeTo = part.to;
+  }
+  if (chargeTo - lo > n * 0.3) chargeTo = lo + Math.max(2, Math.round(n * 0.18));
+  const endFrom = Math.max(parts.at(-1)!.from, hi - Math.min(8, Math.max(1, Math.round(n * 0.15))));
+  const bridge = parts.findLast((part) => part.kind === 'bridge' && part.from >= lo + n * 0.5 && part.to <= endFrom);
+  const before = parts.findLast((part) => part.from < endFrom)!;
+  const harmony: [number, number] =
+    n < 16 ? [endFrom, endFrom] : bridge ? [bridge.from, bridge.to] : [Math.max(chargeTo, before.from, endFrom - 8), endFrom];
+
+  const battle: { from: number; to: number; guard: boolean }[] = [];
+  const fight = (from: number, to: number, kind: SectionKind): void => {
+    if (kind !== 'verse') {
+      battle.push({ from, to, guard: kind === 'prechorus' || kind === 'bridge' });
+      return;
+    }
+    // The rival leads each exchange of a verse.
+    for (let bar = from, guard = true; bar < to; guard = !guard) {
+      const size = guard ? Math.max(4, style.guardBars * 2) : style.attackBars;
+      const take = to - bar - size <= 1 ? to - bar : size;
+      battle.push({ from: bar, to: bar + take, guard });
+      bar += take;
+    }
+  };
+  for (const part of parts) {
+    const from = Math.max(part.from, chargeTo);
+    const to = Math.min(part.to, endFrom);
+    // Harmony takes its bars out of whatever section they are in.
+    if (from < Math.min(to, harmony[0])) fight(from, Math.min(to, harmony[0]), part.kind);
+    if (Math.max(from, harmony[1]) < to) fight(Math.max(from, harmony[1]), to, part.kind);
+  }
+
+  // No turn runs on for long: neighbours of one kind are joined, then traded in halves.
+  for (let i = battle.length - 1; i > 0; i--) {
+    const [a, b] = [battle[i - 1]!, battle[i]!];
+    if (a.guard === b.guard && a.to === b.from) battle.splice(i - 1, 2, { from: a.from, to: b.to, guard: a.guard });
+  }
+  for (let i = 0; i < battle.length; i++) {
+    const piece = battle[i]!;
+    if (piece.to - piece.from <= LONGEST_TURN) continue;
+    const middle = piece.from + LONGEST_TURN / 2;
+    battle.splice(i, 1, { from: piece.from, to: middle, guard: piece.guard }, { from: middle, to: piece.to, guard: !piece.guard });
+  }
+
+  // A turn with nothing to play becomes the other kind, and there is always some of both.
+  for (const piece of battle) {
+    const at = (bar: number): number => bars[Math.min(bar, bars.length - 1)]!.t;
+    if (!heard(piece.guard, at(piece.from), at(piece.to)) && heard(!piece.guard, at(piece.from), at(piece.to))) piece.guard = !piece.guard;
+  }
+  for (const guard of [true, false]) {
+    const piece = battle.find((p) => p.to - p.from >= 2);
+    if (!piece || battle.some((p) => p.guard === guard)) continue;
+    const middle = piece.from + Math.floor((piece.to - piece.from) / 2);
+    battle.splice(battle.indexOf(piece), 1, { from: piece.from, to: middle, guard }, { from: middle, to: piece.to, guard: !guard });
+  }
+
+  const pieces: [PhaseType, number][] = [['charge', chargeTo - lo]];
+  const turns = [...battle.map((p) => ({ ...p, type: (p.guard ? 'guard' : 'attack') as PhaseType })), { from: harmony[0], to: harmony[1], type: 'harmony' as PhaseType }];
+  for (const turn of turns.sort((a, b) => a.from - b.from)) pieces.push([turn.type, turn.to - turn.from]);
+  pieces.push(['end', hi - endFrom]);
+  return layPhases(bars, lo, hi, last, pieces);
+}
+
+/**
+ * Detected songs hear the lead and the drums apart: line turns play the lead and
+ * guard turns the drums, as the original gives them the guitar and the rival.
+ */
+function splitParts(map: OsuMap, phases: readonly Phase[]): OsuMap['hits'] {
+  if (!map.guard) return map.hits;
+  return phases.flatMap((phase) => {
+    const within = (hits: OsuMap['hits']): OsuMap['hits'] => hits.filter((h) => h.t >= phase.start && h.t < phase.end);
+    const own = within(isLinePhase(phase.type) ? map.hits : map.guard!);
+    return own.length ? own : within(isLinePhase(phase.type) ? map.guard! : map.hits);
+  });
 }
 
 /** Hit list -> playable notes: chords merged, spacing enforced, holds trimmed. */
@@ -510,12 +631,14 @@ const opposite = (phases: readonly Phase[]): Phase[] =>
 
 export function translateStyle(map: OsuMap, style: Style, seed: number, side: Side = 'A'): Chart {
   const rand = rng(seed);
-  const first = map.hits[0]!.t;
-  const last = map.hits.reduce((m, h) => Math.max(m, h.end), 0);
+  const all = map.guard ? [...map.hits, ...map.guard] : map.hits;
+  const first = all.reduce((m, h) => Math.min(m, h.t), Infinity);
+  const last = all.reduce((m, h) => Math.max(m, h.end), 0);
   const bars = barLines(map.timing, first, last);
-  const plan = planPhases(bars, first, last, style);
+  const heard: Heard = (guard, from, to) => (guard ? (map.guard ?? map.hits) : map.hits).some((h) => h.t >= from && h.t < to);
+  const plan = map.sections ? sectionPhases(bars, map.sections, first, last, style, heard) : planPhases(bars, first, last, style);
   const phases = side === 'A' ? plan : opposite(plan);
-  const notes = placeNotes(map, phases, bars, style, rand);
+  const notes = placeNotes({ ...map, hits: splitParts(map, phases) }, phases, bars, style, rand);
   const pitches = new Map(map.hits.flatMap((h) => (h.pitch ? [[h.t, h.pitch] as const] : [])));
   const trace = buildTrace(phases, notes, style, rand, pitches);
   return { name: style.name, side, origin: 'osu', generator: CHART_VERSION, seed, speed: style.speed, missDamage: style.missDamage, phases, notes, trace };

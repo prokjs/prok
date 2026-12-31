@@ -21,11 +21,15 @@ No music comes with the game. You supply a **music or video file**. A video does
 video with sound works, and it plays behind the game.
 
 - **From music or video:** drop an `.mp3`, `.ogg`, `.wav`, `.flac`, `.m4a`, `.mp4`, `.webm`, `.mkv`, `.avi` or `.mov`
-  on the song list. Name the file `Artist - Title`. The game finds the tempo, the drum hits and the melody, and makes
-  Easy, Normal, Hard and Insane. Harder levels add the small beats (16ths and triplets), long notes follow held melody
-  notes, and the line turns with the tune. It assumes one steady tempo, so songs that speed up or slow down drift off
-  the grid; fix those in the editor or use an osu! map. **Translate again** listens to the song afresh.
+  on the song list. Name the file `Artist - Title`. The game follows the beat, even where a recording drifts, and
+  separates the lead (voice and melody) from the drums. As the original charts follow the guitar and the rival, line
+  turns play the lead and guard turns play the drums. Notes go only where something is heard. Harder levels add the
+  small beats (16ths and triplets), long notes last as long as the lead does, and the line turns with the tune.
+  **Translate again** listens to the song afresh.
 - **From osu!:** drop an `.osz`. Every difficulty is translated. Only hit times and hold lengths are used.
+- **Attack and guard turns** change where the song does. The game estimates the intro, verses, pre-chorus, chorus,
+  bridge and outro from the audio: you attack on the chorus and guard into it, verses trade turns, and the song closes
+  on Harmony and End. The estimate is not always right.
 - **By hand:** **New song**, untick **Make beats from the audio**, enter the BPM, and the editor opens. The editor
   lists its own controls.
 - **Sharing:** **Share…** writes a `.prok` file; other players drop it onto their song list.

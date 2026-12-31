@@ -1,6 +1,8 @@
 // Reads the parts of a .osu file that matter here: when things are hit and how long.
 // Positions and slider curves are deliberately discarded.
 
+import type { Section } from './structure.ts';
+
 export interface OsuTiming {
   t: number;
   beatLength: number;
@@ -21,6 +23,10 @@ export interface OsuMap {
   timing: OsuTiming[];
   /** `pitch` is the melody note heard there (MIDI number), 0 for none. */
   hits: { t: number; end: number; pitch?: number }[];
+  /** Detected from audio only: drum hits, for guard turns. `hits` are then the lead part. */
+  guard?: { t: number; end: number }[];
+  /** The song's sections, when its audio could be read: turns change where they do. */
+  sections?: Section[];
   /**
    * Set on maps detected from audio: the closest notes may be, in ms. Their rhythm
    * and long notes are deliberate, so the translator keeps them as they are.
@@ -28,34 +34,7 @@ export interface OsuMap {
   minGap?: number;
 }
 
-/** Marks a .osu written by the game: hit x positions hold pitches. */
-const DETECTED_TAG = 'prok-detected';
-
 const unquote = (s: string): string => s.trim().replace(/^"|"$/g, '');
-
-/** Writes a map back out as a minimal .osu file (used for beats detected from audio). */
-export function toOsu(map: Pick<OsuMap, 'title' | 'artist' | 'creator' | 'version' | 'timing' | 'hits' | 'minGap'>): string {
-  const line = (s: string): string => s.replace(/[\r\n]+/g, ' ');
-  return [
-    'osu file format v14',
-    '[General]',
-    'AudioFilename: audio',
-    '[Metadata]',
-    `Title:${line(map.title)}`,
-    `Artist:${line(map.artist)}`,
-    `Creator:${line(map.creator)}`,
-    `Version:${line(map.version)}`,
-    `Tags:${DETECTED_TAG}`,
-    '[Difficulty]',
-    `ProkMinGap:${map.minGap ?? 0}`,
-    '[TimingPoints]',
-    ...map.timing.map((p) => `${p.t},${p.beatLength},${p.meter},2,1,60,1,0`),
-    '[HitObjects]',
-    // Type 8 (spinner) is the plain way to say "held until".
-    ...map.hits.map((h) => (h.end > h.t ? `${h.pitch ?? 0},192,${h.t},8,0,${h.end}` : `${h.pitch ?? 0},192,${h.t},1,0`)),
-    '',
-  ].join('\n');
-}
 
 export function parseOsu(text: string): OsuMap {
   if (!/^\uFEFF?osu file format v\d+/.test(text)) throw new Error('Not an .osu beatmap');
@@ -110,7 +89,6 @@ export function parseOsu(text: string): OsuMap {
   velocity.sort((a, b) => a.t - b.t);
 
   const sliderMultiplier = Number(kv.get('SliderMultiplier')) || 1.4;
-  const detected = kv.get('Tags') === DETECTED_TAG;
   const hits: OsuMap['hits'] = [];
   let ti = 0;
   let vi = 0;
@@ -135,8 +113,7 @@ export function parseOsu(text: string): OsuMap {
       // mania hold: endTime:hitSample
       end = Number(f[5]?.split(':')[0]) || t;
     }
-    const hit = { t: Math.round(t), end: Math.round(Math.max(t, end)) };
-    hits.push(detected ? { ...hit, pitch: Number(f[0]) || 0 } : hit);
+    hits.push({ t: Math.round(t), end: Math.round(Math.max(t, end)) });
   }
   if (hits.length === 0) throw new Error('Beatmap has no hit objects');
 
@@ -152,6 +129,5 @@ export function parseOsu(text: string): OsuMap {
     od: Number(kv.get('OverallDifficulty') ?? 5),
     timing,
     hits,
-    minGap: detected ? Number(kv.get('ProkMinGap')) || undefined : undefined,
   };
 }

@@ -268,6 +268,32 @@ test('the seed on any chart rebuilds that exact chart', () => {
   assert.throws(() => parseSeedCode(`P${CHART_VERSION + 1}-77`), /different version/);
 });
 
+test('turns change where the song does: attack on the chorus, guard into it', () => {
+  // 40 bars of 2 s: intro 4, verse 8, pre-chorus 4, chorus 8, verse 8, chorus 4, outro 4.
+  const marks = [[0, 'intro'], [4, 'verse'], [12, 'prechorus'], [16, 'chorus'], [24, 'verse'], [32, 'chorus'], [36, 'outro']] as const;
+  const hits = Array.from({ length: 320 }, (_, i) => ({ t: 1000 + i * 250, end: 1000 + i * 250 })).filter((h) => h.t % 1000 === 0);
+  const guard = hits.map((h) => ({ t: h.t + 500, end: h.t + 500 }));
+  const map: OsuMap = {
+    ...longMap(1), timing: [{ t: 1000, beatLength: 500, meter: 4 }], hits, guard, minGap: 85,
+    sections: marks.map(([bar, kind]) => ({ t: 1000 + bar * 2000, kind })),
+  };
+  const classic = translate(map, 3)[0]!;
+  const phaseAt = (bar: number): string => classic.phases[phaseIndexAt(classic.phases, 1000 + bar * 2000 + 100)]!.type;
+  assert.equal(phaseAt(0), 'charge');
+  for (const bar of [12, 15]) assert.equal(phaseAt(bar), 'guard', `pre-chorus bar ${bar}`);
+  for (const bar of [16, 23]) assert.equal(phaseAt(bar), 'attack', `chorus bar ${bar}`);
+  assert.equal(phaseAt(4), 'guard', 'the rival opens a verse');
+  assert.equal(phaseAt(39), 'end');
+  assert.ok(classic.phases.some((p) => p.type === 'harmony'));
+  // Every turn starts on one of the song's bar lines.
+  for (const phase of classic.phases.slice(1)) assert.equal((phase.start - 1000) % 2000, 0, `${phase.type} at ${phase.start}`);
+  // Line turns are played from the lead, guard turns from the drums.
+  for (const note of classic.notes) {
+    const onDrum = guard.some((h) => h.t === note.t);
+    assert.equal(onDrum, note.button !== undefined, `${note.t}`);
+  }
+});
+
 test('short songs still translate', () => {
   for (const objects of ['0,0,1000,1,0', '0,0,0,1,0\n0,0,500,1,0', '0,0,1000,1,0\n0,0,9000,1,0']) {
     for (const chart of translate(parseOsu(osu(objects)), 1)) {
